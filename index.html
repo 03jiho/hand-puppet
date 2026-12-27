@@ -53,12 +53,13 @@
   dialog p { margin: 0 0 12px; font-size: 15px; }
   dialog .row { display: flex; flex-wrap: wrap; gap: 8px; }
   dialog .plain { background: #0000; box-shadow: inset 0 0 0 2px #2b142055; }
+  #nickname { font: inherit; font-size: 22px; width: 100%; box-sizing: border-box; margin-bottom: 12px; padding: 8px 12px; border: 2px solid #2b142055; border-radius: 10px; background: #fff; color: var(--ink); }
   #inapp { padding: 10px 12px; border-radius: 10px; background: #f0b43c55; }
   #tools, #words { display: flex; gap: 6px; overflow-x: auto; justify-content: safe center; padding: 3px; scrollbar-width: thin; scrollbar-color: #fbeed355 #0000; }
   #bar button { flex: none; margin: 0; padding: 6px 13px; background: var(--cream); }
   #tools button { background: #0000; color: var(--cream); box-shadow: inset 0 0 0 2px #fbeed355; }
   #tools button.tab[aria-pressed=true] { background: var(--cream); color: var(--ink); }
-  @media (max-width: 560px) { #cam { width: 110px; } header { max-width: calc(100% - 152px); } #status { font-size: 15px; } #bar { padding: 8px 10px; } }
+  @media (max-width: 560px) { #cam { width: 110px; } header { max-width: calc(100% - 152px); } #status { font-size: 15px; } #bar { padding: 8px 10px; } #tools { flex-wrap: wrap; } #tools button { padding: 6px 12px; } }
 </style>
 </head>
 <body>
@@ -83,10 +84,22 @@
     <button class="tab" aria-pressed="true">몸짓</button>
     <button class="tab" aria-pressed="false">장면</button>
     <button class="tab" aria-pressed="false">소품</button>
+    <button id="name">이름 짓기</button>
     <button id="sound">소리 끄기</button>
   </div>
   <div id="words"></div>
 </div>
+<dialog id="naming" aria-labelledby="naming-title">
+  <form method="dialog">
+    <h2 id="naming-title">도깨비 이름을 지어 주세요</h2>
+    <input id="nickname" maxlength="8" autocomplete="off" aria-labelledby="naming-title" placeholder="예: 콩이">
+    <p>말 걸기를 켜고 이름을 부르면 “네!” 하고 대답해요. “네 이름은 콩이야”라고 말해서 지을 수도 있어요. 이름은 이 브라우저에만 저장돼요.</p>
+    <div class="row">
+      <button value="save">이 이름으로 하기</button>
+      <button value="cancel" class="plain" formnovalidate>취소</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="ask" aria-labelledby="ask-title">
   <h2 id="ask-title"></h2>
   <ul id="ask-list"></ul>
@@ -357,7 +370,7 @@ const REACTIONS = {
   갸웃: { talk: ['으응?', '글쎄…', '왜일까?'], say: '왜|왜요|왜그래|왜그래요|뭐지|흠|글쎄|글쎄요|(?:몰라|모르겠|궁금).*', dur: 2.2, fx: '❓', once: true, tune: [[400, 0, 0.35, 620]], pose: () => ({ roll: -0.35, yaw: 0.2, R: [-0.35, 2.1], lid: 0.1, brow: -0.2 }) },
   쉿: { talk: ['쉿! 비밀이야', '조용조용…'], say: '(?:쉿|조용|비밀).*', dur: 2.2, hold: { char: '🤫', size: 0.7, at: () => [1.55, 0.9, 1.4] }, tune: [[0, 0.1, 0.7]], pose: () => ({ R: [-0.62, 2.05], pitch: 0.14, near: 0.35, lid: 0.35, brow: 0.15 }) },
   심심해: { talk: ['뭐 하고 놀까?', '심심해애…'], say: '(?:심심|지루|따분).*', dur: 2.8, tune: [[330, 0, 1.1, 220]], pose: t => ({ roll: 0.3, pitch: 0.15, y: -0.22, lid: 0.6, mouth: t > 0.8 && t < 1.9 ? 0.55 : 0.05, L: [0.3 + sin(t * 4) * 0.2, 0], R: [0.3 + sin(t * 4) * 0.2, 0] }) },
-  이름: { talk: ['나는 도깨비야!', '이름은 네가 지어 줘!'], say: '(?:이름|누구|너는누).*', dur: 2.4, tune: [[523, 0, 0.12], [659, 0.15, 0.2]], pose: t => ({ L: [-0.5, 1.35], y: 0.06, mouth: 0.1 + hop(t, 8) * 0.4, brow: -0.05 }) },
+  이름: { talkAt: 0.1, start: () => ({ talk: nickname ? `내 이름은 ${nickname}!` : '아직 없어. 이름 지어 줘!' }), say: '(?:이름|누구|너는누).*', dur: 2.4, tune: [[523, 0, 0.12], [659, 0.15, 0.2]], pose: t => ({ L: [-0.5, 1.35], y: 0.06, mouth: 0.1 + hop(t, 8) * 0.4, brow: -0.05 }) },
   나이: { talk: ['삼백 살이야!', '비밀인데… 삼백 살!'], say: '(?:몇살|나이).*', dur: 2.6, tune: [[440, 0, 0.15], [554, 0.2, 0.15], [659, 0.4, 0.25]], pose: t => ({ R: [2.2, -1.1], roll: 0.1, mouth: 0.1 + hop(t, 8) * 0.4 }) },
   뭐해: { talk: ['너랑 놀고 있지!', '네 말 듣고 있어!'], say: '(?:뭐해|뭐하).*', dur: 2.3, tune: [[494, 0, 0.12], [587, 0.15, 0.2]], pose: t => ({ yaw: sin(t * 3) * 0.25, L: [1.1, 0.4], R: [1.1, 0.4], mouth: 0.1 + hop(t, 8) * 0.4 }) },
 };
@@ -657,7 +670,38 @@ const matchers = [
   ...Object.entries({ ...SCENES, ...PROPS }).map(([name, d]) => [name, new RegExp(`^(?:${d.say})${JOSA}$`)]),
   ['치워', /^(?:치워|치우|없애|지워|사라져)/],
 ];
+// 지어 준 이름. 말로 짓기: "네 이름은 콩이야", "콩이라고 부를게"
+let nickname = '', calling = null;
+const tidy = name => name.replace(/[^가-힣a-z0-9]/gi, '').slice(0, 8);
+function useName(name) {
+  nickname = tidy(name);
+  // '콩이'라고 지어도 '콩아'로 부를 수 있게, 받침 뒤의 '이'는 있어도 없어도 됨
+  const base = nickname.replace(/([가-힣])이$/, (all, c) => (c.charCodeAt(0) - 0xac00) % 28 ? c : all);
+  calling = nickname && new RegExp(`(^|[\\s.,!?~])${[...base].join('\\s*')}이?(?:야|아|가|는|은|를|을|도|랑|님|씨)?(?=$|[\\s.,!?~])`, 'gi');
+  $('name').textContent = nickname ? `이름: ${nickname}` : '이름 짓기';
+}
+function saveName(name) {
+  useName(name);
+  try { localStorage.setItem('puppet-name', nickname); } catch {}   // 저장이 막힌 브라우저에서는 이번만 기억
+  if (nickname) perform('이름');
+}
+function nameFrom(text) {
+  // 음성 인식은 '네'와 '내'를 구별하지 못해서 '내 이름은'도 인형 이름으로 들음
+  const said = text.replace(/[.,!?~]/g, '').trim();
+  if (/(?:^|\s)(?:제|나를|날)\s/.test(said)) return null;
+  let name = said.match(/이름[은을이]\s+(.+)$/)?.[1] ?? said.match(/(\S+라고)\s*(?:부를|부른|불러)/)?.[1];
+  if (!name || /^(?:뭐|뭘|뭔|무엇|무슨|모야|누구|있|없|아직|알|말해|지어|지을|바꿔|바꾸|정해|왜|어떻|어떤|몰라|기억|예쁘|예뻐|이쁘|이뻐|좋|귀여|귀엽|멋)/.test(name)) return null;
+  name = name.replace(/라고(?:\s.*)?$/, '').replace(/(?:으로|로)\s*(?:할|하자|해|지을|지어|정|바꿀|바꾸).*$/, '')
+    .replace(/\s/g, '').replace(/(.)(?:이에요|이예요)$/, '$1이').replace(/(.)(?:야|에요|예요|입니다)$/, '$1').replace(/(.)이다$/, '$1이');
+  return tidy(name) || null;
+}
+
 function parseWords(text) {
+  const called = calling ? text.replace(calling, '$1') : text;
+  if (called !== text) return [...new Set(['아가', ...plainWords(called)])];
+  return plainWords(text);
+}
+function plainWords(text) {
   // 띄어 쓴 표현은 한 어절로 붙여서 비교
   const joined = text.replace(/(안|잘) (돼|자|가|했)/g, '$1$2').replace(/화(?:가)? (나|났|난)/g, '화$1').replace(/한 바퀴/g, '한바퀴')
     .replace(/배(?:가)? (고프|고파|고픈)/g, '배$1').replace(/가위 ?바위 ?보/g, '가위바위보').replace(/하이 파이브/g, '하이파이브').replace(/할 수 있/g, '할수있')
@@ -734,7 +778,7 @@ const label = (id, on, title, sub) => {
   $(id).querySelector('span').textContent = sub;
 };
 const VOICE_OFF = [false, '말 걸기', '마이크를 허용하면 “안녕!”에 손을 흔들어요'];
-const HINT = '“아가”, “쓰담쓰담”, “가위바위보”, “바다로 가자”, “강아지 나와라”처럼 말해 보세요.';
+const HINT = '“네 이름은 콩이야”, “아가”, “쓰담쓰담”, “바다로 가자”, “강아지 나와라”처럼 말해 보세요.';
 
 function stopVoice(message = '') {
   const old = ear;
@@ -768,8 +812,10 @@ function startVoice() {
       if (e.results[i].isFinal) {
         // 첫 후보에 아는 말이 없으면 다른 후보도 살펴봄 (예: '메론'으로 들린 '메롱')
         const options = Array.from(e.results[i], o => o.transcript);
-        hear(i, options.find(o => parseWords(o).length) ?? text);
-      } else timer = setTimeout(() => hear(i, text), 280);   // 아직 말하는 중: 잠깐 멈추면 바로 반응
+        const name = options.map(nameFrom).find(Boolean);
+        if (name) saveName(name);
+        else hear(i, options.find(o => parseWords(o).length) ?? text);
+      } else if (!/이름|라고/.test(text)) timer = setTimeout(() => hear(i, text), 280);   // 아직 말하는 중: 잠깐 멈추면 바로 반응. 이름 짓는 말은 끝까지 들음
     }
   };
   rec.onerror = e => {
@@ -805,6 +851,10 @@ for (const t of tabs) t.onclick = () => openShelf(t.textContent);
 openShelf('몸짓');
 $('sound').onclick = () => { muted = !muted; $('sound').textContent = muted ? '소리 켜기' : '소리 끄기'; };
 
+try { useName(localStorage.getItem('puppet-name') ?? ''); } catch {}
+$('name').onclick = () => { $('nickname').value = nickname; $('naming').returnValue = ''; $('naming').showModal(); $('nickname').select(); };
+$('naming').onclose = () => { if ($('naming').returnValue === 'save') saveName($('nickname').value); };
+
 // ---------- 권한을 묻기 전에 무엇을 할 수 있는지 알려 주기 ----------
 const INVITES = {
   camera: {
@@ -814,7 +864,7 @@ const INVITES = {
   },
   voice: {
     permission: 'microphone', title: '말을 걸면 도깨비가 반응해요', go: '마이크 켜기',
-    list: ['“안녕!” 하면 손을 흔들어요', '“바다로 가자” 하면 무대가 바다로 바뀌어요', '“강아지 나와라” 하면 소품이 내려와요'],
+    list: ['“안녕!” 하면 손을 흔들어요', '“네 이름은 콩이야” 하면 그 이름에 대답해요', '“바다로 가자” 하면 무대가 바다로 바뀌어요', '“강아지 나와라” 하면 소품이 내려와요'],
     privacy: '이어서 뜨는 창에서 ‘허용’을 누르면 시작돼요. 켜 둔 동안 말소리는 브라우저의 음성 인식 서비스로 보내집니다(크롬은 구글).',
   },
 };
@@ -959,7 +1009,7 @@ for (const type of ['pointerup', 'pointercancel'])
 const MOVES = { ArrowLeft: ['x', -0.2], ArrowRight: ['x', 0.2], ArrowUp: ['y', 0.2], ArrowDown: ['y', -0.2] };
 const free = e => mode === 'mouse' && (e.target === document.body || e.target === $('stage'));
 addEventListener('keydown', e => {
-  if (e.key === 'Escape' && (mode === 'camera' || loading)) toMouse();
+  if (e.key === 'Escape' && !document.querySelector('dialog[open]') && (mode === 'camera' || loading)) toMouse();
   if (!free(e)) return;
   const move = MOVES[e.key];
   if (move) {
@@ -1029,6 +1079,13 @@ if (new URLSearchParams(location.search).has('test')) {
     '바깥 브라우저 주소': externalUrl('KAKAOTALK', 'https://a.b/c?d=1') === 'kakaotalk://web/openExternal?url=https%3A%2F%2Fa.b%2Fc%3Fd%3D1' && externalUrl('Android Instagram', 'https://a.b/c').startsWith('intent://a.b/c#Intent;') && externalUrl('iPhone Instagram', 'https://a.b/c') === null,
     '인사와 몸짓': parseWords('안녕하세요 반가워').join() === '인사' && parseWords('안 돼').join() === '도리도리' && parseWords('화가 나').join() === '버럭',
     '새 반응': [['쓰담쓰담 해 줄게', '쓰담쓰담'], ['머리 만져 줄게', '쓰담쓰담'], ['배가 고파', '배고파'], ['가위 바위 보', '가위바위보'], ['하이 파이브', '하이파이브'], ['너 몇 살이야', '나이'], ['이름이 뭐야', '이름'], ['지금 뭐 해', '뭐해'], ['이리 와', '이리와'], ['우리 할 수 있어', '화이팅']].every(([t, n]) => parseWords(t).join() === n),
+    '이름 짓는 말': [['네 이름은 콩이야', '콩이'], ['내 이름은 초코야', '초코'], ['오늘부터 이름은 바다', '바다'], ['이름을 콩이라고 할게', '콩이'], ['초코라고 부를게', '초코'], ['이름은 별이로 하자', '별이'], ['네 이름은 뭐야', null], ['이름이 뭐야', null], ['이름 지어 줄게', null], ['뭐라고 부를까', null], ['제 이름은 민수예요', null]].every(([t, n]) => nameFrom(t) === n),
+    '지은 이름 부르기': (() => {
+      const before = nickname, ok = (n, t, want) => { useName(n); return parseWords(t).join() === want; };
+      const all = [ok('콩이', '콩아', '아가'), ok('콩이', '콩이야 안녕', '아가,인사'), ok('초코', '초코야', '아가'), ok('초코', '초콜릿', '초콜릿'), ok('콩이', '콩나물', ''), ok('별이', '별아 춤춰', '아가,춤'), ok('', '콩아', '')].every(Boolean);
+      useName(before);
+      return all;
+    })(),
     '아가 부르기': parseWords('아가').join() === '아가' && parseWords('아가야 안녕').join() === '아가,인사',
     '새 반응과 헷갈리지 않음': parseWords('아가씨 아가미 아프리카 배추 왜냐하면 추석 간장 숨쉬기 작품').length === 0,
     '장면': parseWords('우리 바다로 가자').join() === '바다' && parseWords('눈이 온다').join() === '눈',
