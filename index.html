@@ -36,6 +36,9 @@
   #cam button { width: 100%; margin: 0; border-radius: 0; padding: 6px; font-size: 15px; }
   #status { margin: 4px 0 0; padding: 7px 14px; border-radius: 10px; background: #2b1420dd; width: fit-content; }
   #status:empty, #heard:empty { display: none; }
+  #bubble { position: fixed; left: 0; top: 0; margin: 0; max-width: 210px; padding: 8px 16px; border-radius: 18px; pointer-events: none;
+    background: var(--cream); color: var(--ink); font-size: 20px; line-height: 1.35; box-shadow: 0 4px 14px #0006; }
+  #bubble:empty { display: none; }
   #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 16px 12px; background: #2b1420e6; text-align: center; }
   #heard { margin: 0 0 6px; }
   #invites { display: flex; gap: 8px; justify-content: center; margin-bottom: 6px; }
@@ -69,6 +72,7 @@
   <canvas id="overlay"></canvas>
   <button id="stop">카메라 끄기</button>
 </div>
+<p id="bubble" role="status"></p>
 <div id="bar">
   <p id="heard" role="status"></p>
   <div id="invites">
@@ -303,40 +307,90 @@ function play(notes, type = 'triangle') {
 
 // ---------- 몸짓 ----------
 // pose(t초, u진행률): x y roll yaw pitch는 손 자세에 더함. L R은 팔 [벌린 각도, 앞으로 든 각도(위로 든 팔은 -가 앞)]
+// near 가까이, grow 커짐, wink 한쪽 눈. talk: 말풍선 대답, hold: 함께 나오는 그림
 // lid 1=감음 -=크게 뜸, brow +=화남 -=슬픔, fx: 떠오르는 그림, tune: 효과음
 const sin = Math.sin, hop = (t, w) => Math.abs(sin(t * w));
 const REACTIONS = {
-  인사: { say: '(?:안녕|하이|헬로|반가|반갑|잘가|바이바이|굿바이).*', dur: 2.3, tune: [[520, 0, 0.13], [780, 0.14, 0.2]], pose: t => ({ R: [2.3 + sin(t * 13) * 0.35, -1.1], roll: -0.12, y: 0.06, mouth: 0.15 + hop(t, 7) * 0.4 }) },
-  꾸벅: { say: '(?:고마|고맙|감사|미안|죄송).*', dur: 1.9, tune: [[440, 0, 0.25, 330], [440, 0.8, 0.25, 560]], pose: (t, u) => ({ pitch: sin(u * Math.PI) * 0.75, y: -sin(u * Math.PI) * 0.28, lid: 0.9, L: [0.15, 0.3], R: [0.15, 0.3] }) },
-  만세: { say: '(?:만세|야호|신나|신난|신났|최고|우와|와우|점프|뛰어).*|좋아|좋아요|좋다', dur: 2.4, fx: '✨', tune: [[523, 0, 0.12], [659, 0.12, 0.12], [784, 0.24, 0.12], [1047, 0.36, 0.3]], pose: t => ({ L: [2.45 + sin(t * 14) * 0.2, -1], R: [2.45 - sin(t * 14) * 0.2, -1], y: hop(t, 7) * 0.32, mouth: 0.85, brow: -0.1 }) },
-  춤: { say: '(?:춤|댄스|노래|흔들|둠칫|신나게).*', dur: 5, fx: '🎵', tune: [392, 523, 659, 523, 440, 587, 698, 587, 392, 523, 659, 784].map((f, i) => [f, i * 0.4, 0.3]), pose: t => ({ x: sin(t * 3.93) * 0.18, roll: sin(t * 7.85) * 0.32, y: hop(t, 7.85) * 0.14, yaw: sin(t * 3.93) * 0.35, L: [1.4 + sin(t * 7.85) * 0.9, 0.2], R: [1.4 - sin(t * 7.85) * 0.9, 0.2], mouth: hop(t, 7.85) * 0.5, lid: 0.35 }) },
-  사랑: { say: '(?:사랑|좋아해|좋아하|뽀뽀|안아).*', dur: 2.6, fx: '❤️', tune: [[659, 0, 0.18], [784, 0.18, 0.18], [988, 0.36, 0.4]], pose: t => ({ L: [-0.55, 1.5], R: [-0.55, 1.5], roll: sin(t * 4) * 0.22, lid: 0.72, mouth: 0.12 }) },
-  깜짝: { say: '(?:깜짝|놀라|놀랐|놀랄|무서|무섭|으악|꺄|귀신|엄마야).*', dur: 1.9, fx: '❗', once: true, tune: [[300, 0, 0.25, 1300]], pose: t => ({ y: 0.3, x: sin(t * 48) * 0.018, L: [2.1 + sin(t * 40) * 0.12, 0], R: [2.1 - sin(t * 40) * 0.12, 0], mouth: 1, lid: -0.5, brow: -0.25 }) },
-  엉엉: { say: '(?:슬퍼|슬프|슬픈|흑흑|엉엉|울어|울고|울었|속상).*', dur: 3, fx: '💧', fall: true, tune: [[520, 0, 0.5, 350], [480, 0.7, 0.5, 320], [440, 1.4, 0.8, 260]], pose: t => ({ pitch: 0.22, y: -0.18 + sin(t * 10) * 0.025, L: [-0.3, 2.1], R: [-0.3, 2.1], brow: -0.4, lid: 0.8, mouth: 0.2 + hop(t, 4) * 0.35 }) },
-  버럭: { say: '(?:화나|화난|화났|짜증|열받|버럭|이놈).*', dur: 2.2, fx: '💢', wave: 'sawtooth', tune: [[150, 0, 0.3, 110], [160, 0.35, 0.5, 90]], pose: t => ({ x: sin(t * 34) * 0.014, pitch: 0.12, L: [0.75 + sin(t * 20) * 0.25, 0.4], R: [0.75 - sin(t * 20) * 0.25, 0.4], brow: 0.65, lid: 0.3, mouth: 0.2 + hop(t, 9) * 0.4 }) },
-  하하: { say: '(?:하하|호호|히히|헤헤|크크|푸하|웃겨|웃기|웃어|웃음|재밌|재미있).*', dur: 2.3, tune: [0, 1, 2, 3, 4].map(i => [700 - i * 45, i * 0.17, 0.12, 560 - i * 45]), pose: t => ({ y: hop(t, 11) * 0.1, pitch: -0.16 + sin(t * 22) * 0.06, lid: 0.8, mouth: 0.55 + hop(t, 11) * 0.4, L: [0.4, 1], R: [0.4, 1] }) },
-  끄덕: { say: '네|넵|네네|응|응응|그래|그럼|맞아|맞아요|오케이|알았어|좋지', dur: 1.3, tune: [[600, 0, 0.1], [600, 0.35, 0.1]], pose: t => ({ pitch: 0.1 + sin(t * 13) * 0.32, lid: 0.15 }) },
-  도리도리: { say: '아니|아니야|아니요|아뇨|안돼|안돼요|싫어|싫어요|싫다|노노', dur: 1.5, tune: [[330, 0, 0.16], [262, 0.2, 0.28]], pose: t => ({ yaw: sin(t * 13) * 0.6, lid: 0.6, brow: 0.25 }) },
-  부끄: { say: '(?:부끄|창피|귀여|귀엽|예쁘|예뻐|예쁜|이쁘|이뻐|멋지|멋져|멋있).*', dur: 2.6, fx: '💕', tune: [[880, 0, 0.15, 990], [990, 0.2, 0.3, 880]], pose: t => ({ L: [-0.4, 2.2], R: [-0.4, 2.2], roll: 0.25 + sin(t * 6) * 0.08, pitch: 0.2, yaw: -0.2, lid: 0.7 }) },
-  쿨쿨: { say: '(?:졸려|졸리|잘자|자장|피곤|굿나잇|하암).*', dur: 4.2, fx: '💤', tune: [[180, 0, 0.9, 120], [330, 1.1, 0.7, 440], [180, 2.2, 0.9, 120]], pose: t => ({ pitch: 0.4 + sin(t * 2.8) * 0.08, y: -0.22 + sin(t * 2.8) * 0.04, roll: 0.22, lid: 1, mouth: 0.08 + hop(t, 1.4) * 0.15 }) },
-  빙글: { say: '(?:빙글|뱅글|한바퀴).*|돌아|돌아라|돌아봐', dur: 1.8, tune: [[400, 0, 0.8, 1200], [1200, 0.85, 0.5, 600]], pose: (t, u) => ({ spin: u * u * (3 - 2 * u) * Math.PI * 4, L: [1.5, 0], R: [1.5, 0], mouth: 0.4, y: 0.1 }) },
-  에취: { say: '(?:에취|에치|재채기|콜록|감기).*', dur: 1.7, fx: '💨', once: true, at: 0.95, tune: [[500, 0, 0.8, 900], [0, 0.95, 0.35]], pose: t => t < 0.95 ? { pitch: -0.4 * t, mouth: 0.35 * t, lid: 0.7, brow: -0.3, y: 0.12 * t } : { pitch: 0.6, y: -0.2, mouth: 1, lid: 1, L: [1.2, 0], R: [1.2, 0] } },
-  짝짝: { say: '(?:박수|짝짝|잘했|축하|브라보).*', dur: 2.2, fx: '🎉', tune: [0, 1, 2, 3, 4, 5, 6].map(i => [0, 0.12 + i * 0.27, 0.07]), pose: t => ({ L: [-0.42 + Math.cos(t * 23.3) * 0.3, 1.45], R: [-0.42 + Math.cos(t * 23.3) * 0.3, 1.45], lid: 0.55, mouth: 0.5, y: hop(t, 11.6) * 0.05 }) },
-  메롱: { say: '(?:메롱|에베베|약오르).*', dur: 1.9, wave: 'square', tune: [[300, 0, 0.18, 260], [300, 0.22, 0.18, 260], [220, 0.44, 0.35, 180]], pose: t => ({ tongue: 1, mouth: 0.36, roll: sin(t * 9) * 0.25, lid: 0.45, L: [1.9 + sin(t * 18) * 0.2, 0.3], R: [1.9 - sin(t * 18) * 0.2, 0.3] }) },
+  인사: { talk: ['안녕!', '반가워!'], say: '(?:안녕|하이(?!파이브)|헬로|반가|반갑|잘가|바이바이|굿바이).*', dur: 2.3, tune: [[520, 0, 0.13], [780, 0.14, 0.2]], pose: t => ({ R: [2.3 + sin(t * 13) * 0.35, -1.1], roll: -0.12, y: 0.06, mouth: 0.15 + hop(t, 7) * 0.4 }) },
+  꾸벅: { say: '(?:고마|고맙|감사|땡큐).*', talk: ['천만에!', '헤헤, 나도 고마워'], dur: 1.9, tune: [[440, 0, 0.25, 330], [440, 0.8, 0.25, 560]], pose: (t, u) => ({ pitch: sin(u * Math.PI) * 0.75, y: -sin(u * Math.PI) * 0.28, lid: 0.9, L: [0.15, 0.3], R: [0.15, 0.3] }) },
+  만세: { talk: ['야호!', '신난다!'], say: '(?:만세|야호|신나|신난|신났|최고|대박|우와|와우|점프|뛰어).*|좋아|좋아요|좋다', dur: 2.4, fx: '✨', tune: [[523, 0, 0.12], [659, 0.12, 0.12], [784, 0.24, 0.12], [1047, 0.36, 0.3]], pose: t => ({ L: [2.45 + sin(t * 14) * 0.2, -1], R: [2.45 - sin(t * 14) * 0.2, -1], y: hop(t, 7) * 0.32, mouth: 0.85, brow: -0.1 }) },
+  춤: { talk: ['둠칫 둠칫'], say: '(?:춤|댄스|노래|흔들|둠칫|신나게).*', dur: 5, fx: '🎵', tune: [392, 523, 659, 523, 440, 587, 698, 587, 392, 523, 659, 784].map((f, i) => [f, i * 0.4, 0.3]), pose: t => ({ x: sin(t * 3.93) * 0.18, roll: sin(t * 7.85) * 0.32, y: hop(t, 7.85) * 0.14, yaw: sin(t * 3.93) * 0.35, L: [1.4 + sin(t * 7.85) * 0.9, 0.2], R: [1.4 - sin(t * 7.85) * 0.9, 0.2], mouth: hop(t, 7.85) * 0.5, lid: 0.35 }) },
+  사랑: { talk: ['나도 사랑해!', '꼬옥!'], say: '(?:사랑|좋아해|좋아하|뽀뽀|안아).*', dur: 2.6, fx: '❤️', tune: [[659, 0, 0.18], [784, 0.18, 0.18], [988, 0.36, 0.4]], pose: t => ({ L: [-0.55, 1.5], R: [-0.55, 1.5], roll: sin(t * 4) * 0.22, lid: 0.72, mouth: 0.12 }) },
+  깜짝: { talk: ['으악!', '깜짝이야!'], say: '(?:깜짝|놀라|놀랐|놀랄|무서|무섭|으악|꺄|귀신|헐|엄마야).*', dur: 1.9, fx: '❗', once: true, tune: [[300, 0, 0.25, 1300]], pose: t => ({ y: 0.3, x: sin(t * 48) * 0.018, L: [2.1 + sin(t * 40) * 0.12, 0], R: [2.1 - sin(t * 40) * 0.12, 0], mouth: 1, lid: -0.5, brow: -0.25 }) },
+  엉엉: { talk: ['으앙…'], say: '(?:슬퍼|슬프|슬픈|흑흑|엉엉|울어|울고|울었|속상).*', dur: 3, fx: '💧', fall: true, tune: [[520, 0, 0.5, 350], [480, 0.7, 0.5, 320], [440, 1.4, 0.8, 260]], pose: t => ({ pitch: 0.22, y: -0.18 + sin(t * 10) * 0.025, L: [-0.3, 2.1], R: [-0.3, 2.1], brow: -0.4, lid: 0.8, mouth: 0.2 + hop(t, 4) * 0.35 }) },
+  버럭: { talk: ['흥!'], say: '(?:화나|화난|화났|짜증|열받|버럭|이놈).*', dur: 2.2, fx: '💢', wave: 'sawtooth', tune: [[150, 0, 0.3, 110], [160, 0.35, 0.5, 90]], pose: t => ({ x: sin(t * 34) * 0.014, pitch: 0.12, L: [0.75 + sin(t * 20) * 0.25, 0.4], R: [0.75 - sin(t * 20) * 0.25, 0.4], brow: 0.65, lid: 0.3, mouth: 0.2 + hop(t, 9) * 0.4 }) },
+  하하: { talk: ['하하하!', '푸하하!'], say: '(?:하하|호호|히히|헤헤|크크|푸하|웃겨|웃기|웃어|웃음|재밌|재미있).*', dur: 2.3, tune: [0, 1, 2, 3, 4].map(i => [700 - i * 45, i * 0.17, 0.12, 560 - i * 45]), pose: t => ({ y: hop(t, 11) * 0.1, pitch: -0.16 + sin(t * 22) * 0.06, lid: 0.8, mouth: 0.55 + hop(t, 11) * 0.4, L: [0.4, 1], R: [0.4, 1] }) },
+  끄덕: { talk: ['응!'], say: '네|넵|네네|응|응응|그래|그럼|맞아|맞아요|오케이|알았어|좋지', dur: 1.3, tune: [[600, 0, 0.1], [600, 0.35, 0.1]], pose: t => ({ pitch: 0.1 + sin(t * 13) * 0.32, lid: 0.15 }) },
+  도리도리: { talk: ['싫어!'], say: '아니|아니야|아니요|아뇨|안돼|안돼요|싫어|싫어요|싫다|노노', dur: 1.5, tune: [[330, 0, 0.16], [262, 0.2, 0.28]], pose: t => ({ yaw: sin(t * 13) * 0.6, lid: 0.6, brow: 0.25 }) },
+  부끄: { talk: ['부끄러워…', '정말? 헤헤'], say: '(?:부끄|창피|귀여|귀엽|예쁘|예뻐|예쁜|이쁘|이뻐|멋지|멋져|멋있|잘생|천재|똑똑|착하|착해|칭찬).*', dur: 2.6, fx: '💕', tune: [[880, 0, 0.15, 990], [990, 0.2, 0.3, 880]], pose: t => ({ L: [-0.4, 2.2], R: [-0.4, 2.2], roll: 0.25 + sin(t * 6) * 0.08, pitch: 0.2, yaw: -0.2, lid: 0.7 }) },
+  쿨쿨: { talk: ['잘 자…'], say: '(?:졸려|졸리|잘자|자장|피곤|굿나잇|하암).*', dur: 4.2, fx: '💤', tune: [[180, 0, 0.9, 120], [330, 1.1, 0.7, 440], [180, 2.2, 0.9, 120]], pose: t => ({ pitch: 0.4 + sin(t * 2.8) * 0.08, y: -0.22 + sin(t * 2.8) * 0.04, roll: 0.22, lid: 1, mouth: 0.08 + hop(t, 1.4) * 0.15 }) },
+  빙글: { talk: ['빙글빙글~'], say: '(?:빙글|뱅글|한바퀴).*|돌아|돌아라|돌아봐', dur: 1.8, tune: [[400, 0, 0.8, 1200], [1200, 0.85, 0.5, 600]], pose: (t, u) => ({ spin: u * u * (3 - 2 * u) * Math.PI * 4, L: [1.5, 0], R: [1.5, 0], mouth: 0.4, y: 0.1 }) },
+  에취: { talk: ['에취!'], say: '(?:에취|에치|재채기|콜록|감기).*', dur: 1.7, fx: '💨', once: true, at: 0.95, tune: [[500, 0, 0.8, 900], [0, 0.95, 0.35]], pose: t => t < 0.95 ? { pitch: -0.4 * t, mouth: 0.35 * t, lid: 0.7, brow: -0.3, y: 0.12 * t } : { pitch: 0.6, y: -0.2, mouth: 1, lid: 1, L: [1.2, 0], R: [1.2, 0] } },
+  짝짝: { talk: ['짝짝짝!', '축하해!'], say: '(?:박수|짝짝|잘했|축하|브라보).*', dur: 2.2, fx: '🎉', tune: [0, 1, 2, 3, 4, 5, 6].map(i => [0, 0.12 + i * 0.27, 0.07]), pose: t => ({ L: [-0.42 + Math.cos(t * 23.3) * 0.3, 1.45], R: [-0.42 + Math.cos(t * 23.3) * 0.3, 1.45], lid: 0.55, mouth: 0.5, y: hop(t, 11.6) * 0.05 }) },
+  메롱: { talk: ['메롱!'], say: '(?:메롱|에베베|약오르).*', dur: 1.9, wave: 'square', tune: [[300, 0, 0.18, 260], [300, 0.22, 0.18, 260], [220, 0.44, 0.35, 180]], pose: t => ({ tongue: 1, mouth: 0.36, roll: sin(t * 9) * 0.25, lid: 0.45, L: [1.9 + sin(t * 18) * 0.2, 0.3], R: [1.9 - sin(t * 18) * 0.2, 0.3] }) },
+  // 다정한 말
+  아가: { talk: ['네!'], say: '아가|아가야', dur: 1.8, tune: [[660, 0.05, 0.12, 880], [990, 0.2, 0.22, 1180]], pose: t => ({ R: [2.45, -1], y: 0.1 + hop(t, 8) * 0.08, near: 0.25, mouth: t < 0.7 ? 0.75 : 0.2, lid: -0.2, brow: 0.05 }) },
+  쓰담쓰담: { talk: ['헤헤, 좋다…', '더 해 줘!', '골골골…'], say: '(?:쓰담|쓰다듬|토닥|머리만).*', dur: 3.4, fx: '💕', hold: { char: '✋', size: 1.3, turn: 1.1, at: t => [0.15 + sin(t * 5) * 0.55, 1.55 - Math.abs(sin(t * 5)) * 0.1, 1.2] }, tune: [0, 1, 2, 3, 4, 5].map(i => [105, i * 0.5, 0.42, 85]), pose: t => ({ roll: sin(t * 5) * 0.14, pitch: 0.12, y: -0.1 + sin(t * 10) * 0.015, lid: 0.95, mouth: 0.14, L: [0.2, 0.7], R: [0.2, 0.7] }) },
+  뽀뽀: { talk: ['쪽!'], say: '(?:뽀뽀|쪽쪽).*', dur: 1.9, fx: '💋', once: true, at: 0.8, tune: [[700, 0.75, 0.09, 1500]], pose: t => ({ near: sin(Math.min(1, t / 0.9) * Math.PI / 2) * 0.55, lid: 0.95, mouth: t > 0.6 && t < 0.85 ? 0.3 : 0.05, L: [0.2, 0.8], R: [0.2, 0.8] }) },
+  미안: { talk: ['괜찮아!', '나도 미안해'], say: '(?:미안|죄송|잘못했).*', dur: 2.2, tune: [[440, 0, 0.3, 370], [523, 0.6, 0.35]], pose: t => ({ pitch: 0.18 + sin(t * 9) * 0.12, roll: 0.16, brow: -0.3, lid: 0.4, L: [-0.45, 1.3], R: [-0.45, 1.3] }) },
+  화이팅: { talk: ['화이팅!', '할 수 있어!', '아자아자!'], say: '(?:화이팅|파이팅|힘내|힘내자|할수있|아자|응원).*', dur: 2.2, fx: '💪', tune: [[392, 0, 0.15], [523, 0.18, 0.15], [784, 0.36, 0.4]], pose: t => ({ R: [2.45, -1 + sin(t * 15) * 0.25], L: [0.5, 0.8], y: hop(t, 7.5) * 0.18, mouth: 0.7, brow: 0.35 }) },
+  하이파이브: { talk: ['짝!', '하이파이브!'], say: '하이파이브.*', dur: 1.8, fx: '✨', once: true, at: 0.7, hold: { char: '✋', size: 1.2, at: t => [2.5 - Math.min(1, t / 0.7) * 0.7, 0.25, 1.7] }, tune: [[0, 0.68, 0.09], [880, 0.72, 0.2, 1320]], pose: t => ({ R: [2.05 + (t > 0.55 && t < 0.8 ? 0.25 : 0), -1.2], roll: -0.12, mouth: 0.7, y: 0.08 }) },
+  윙크: { talk: ['찡긋!'], say: '(?:윙크|찡긋).*', dur: 1.6, fx: '✨', once: true, at: 0.4, tune: [[1200, 0.35, 0.18, 1800]], pose: () => ({ wink: 1, roll: -0.22, mouth: 0.25, R: [2.2, -1.1] }) },
+  // 몸 상태
+  간지럼: { talk: ['간지러워! 하하!', '그만! 히히히'], say: '(?:간지|간질|옆구리).*', dur: 2.8, hold: { char: '👉', size: 0.8, at: t => [-1.75 + sin(t * 22) * 0.12, -1.35, 1.2] }, tune: [0, 1, 2, 3, 4, 5, 6, 7].map(i => [820 + (i % 2) * 130, i * 0.28, 0.12, 640]), pose: t => ({ x: sin(t * 26) * 0.035, roll: sin(t * 13) * 0.25, y: hop(t, 13) * 0.08, lid: 0.85, mouth: 0.6 + hop(t, 13) * 0.4, L: [0.3 + sin(t * 20) * 0.25, 0.9], R: [0.3 - sin(t * 20) * 0.25, 0.9] }) },
+  배고파: { talk: ['꼬르륵…', '나 떡볶이 먹고 싶어'], say: '(?:배고|꼬르륵|출출).*', dur: 2.5, tune: [[95, 0, 0.35, 70], [80, 0.4, 0.5, 120], [110, 1, 0.5, 65]], wave: 'sawtooth', pose: t => ({ pitch: 0.3, y: -0.18, roll: sin(t * 3) * 0.08, brow: -0.35, lid: 0.45, L: [-0.55, 1], R: [-0.55, 1] }) },
+  냠냠: { talk: ['냠냠, 맛있다!', '한 입만 더!'], say: '(?:냠냠|맛있|먹어|먹자|먹을래|먹여|간식).*', dur: 2.8, hold: { char: '🍖', size: 0.85, at: t => [0, -0.5 + Math.min(0.42, t * 0.7), t < 1.5 ? 2 : 2 - (t - 1.5) * 3] }, tune: [0, 1, 2, 3, 4].map(i => [0, 0.7 + i * 0.36, 0.06]), pose: t => ({ mouth: hop(t, 8.7) * 0.85, pitch: 0.08, lid: 0.5, L: [-0.5, 1.6], R: [-0.5, 1.6] }) },
+  더워: { talk: ['헥헥, 더워…', '아이스크림 줘!'], say: '(?:더워|덥다|더운|뜨거|뜨겁).*', dur: 2.8, fx: '💦', fall: true, tune: [0, 1, 2, 3, 4].map(i => [0, i * 0.45, 0.2]), pose: t => ({ tongue: 0.9, mouth: 0.4 + hop(t, 7) * 0.2, y: -0.12 + hop(t, 7) * 0.05, lid: 0.55, brow: -0.25, R: [2.1 + sin(t * 20) * 0.3, -1.2] }) },
+  추워: { talk: ['오들오들…', '으, 추워!'], say: '(?:추워|춥다|추운|오들오들|덜덜).*', dur: 2.6, fx: '❄️', tune: [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => [1500, i * 0.22, 0.04]), pose: t => ({ x: sin(t * 55) * 0.014, roll: sin(t * 48) * 0.03, y: -0.14, mouth: 0.08 + hop(t, 28) * 0.12, brow: -0.3, L: [-0.65, 1.3], R: [-0.65, 1.3] }) },
+  아야: { talk: ['아야!', '호~ 해 줘'], say: '(?:아야|아파|아프다|아프지|다쳤|호해).*', dur: 2.4, fx: '💫', tune: [[900, 0, 0.12, 400], [500, 0.3, 0.6, 350]], pose: t => ({ roll: 0.22 + sin(t * 8) * 0.05, lid: 0.8, brow: -0.4, mouth: 0.3, L: [2.45, -0.9], R: [0.3, 0.5] }) },
+  어지러워: { talk: ['세상이 돌아…', '어질어질'], say: '(?:어지러|어질|빙빙|멀미).*', dur: 3, fx: '💫', tune: [[600, 0, 0.7, 300], [300, 0.75, 0.7, 600], [600, 1.5, 0.9, 200]], wave: 'sine', pose: t => ({ x: sin(t * 3.4) * 0.12, roll: sin(t * 3.4) * 0.4, pitch: Math.cos(t * 3.4) * 0.25, lid: 0.5, mouth: 0.25, L: [1.1 + sin(t * 4) * 0.4, 0], R: [1.1 - sin(t * 4) * 0.4, 0] }) },
+  방귀: { talk: ['앗… 나 아니야', '뿡!'], say: '(?:방귀|방구|뿡|뽕).*', dur: 2.1, fx: '💨', once: true, at: 0.3, tune: [[130, 0.2, 0.55, 60]], wave: 'sawtooth', pose: t => ({ y: t > 0.25 && t < 0.6 ? 0.22 : -0.05, roll: 0.2, yaw: t > 0.8 ? -0.5 : 0, lid: t > 0.8 ? 0.35 : -0.4, brow: -0.3, L: [0.25, 0.4], R: [0.25, 0.4] }) },
+  // 놀이
+  가위바위보: { say: '가위바위보.*', dur: 2.6, start: () => pick([{ char: '✌️', talk: '가위!' }, { char: '✊', talk: '바위!' }, { char: '🖐️', talk: '보!' }]), hold: { size: 1.25, at: t => [1.5, t < 0.7 ? -9 : 0.1 + sin(Math.min(1, (t - 0.7) * 5) * Math.PI / 2) * 0.35, 1.7] }, tune: [[440, 0, 0.12], [440, 0.3, 0.12], [880, 0.65, 0.3]], pose: t => ({ R: [t < 0.65 ? 0.9 + sin(t * 20) * 0.4 : 1.9, -0.6], y: t < 0.65 ? hop(t, 10) * 0.12 : 0.08, mouth: 0.55, brow: 0.2 }) },
+  까꿍: { talk: ['까꿍!'], talkAt: 1.2, say: '(?:까꿍|숨바꼭질|숨어|숨었).*', dur: 2.7, tune: [[300, 0, 0.9, 260], [700, 1.2, 0.3, 1200]], pose: t => t < 1.2 ? { L: [-0.45, 2.55], R: [-0.45, 2.55], pitch: 0.3, y: -0.35, lid: 1 } : { L: [1.8, 0], R: [1.8, 0], y: 0.22, near: 0.3, mouth: 0.95, lid: -0.3 } },
+  운동: { talk: ['하나, 둘! 하나, 둘!', '영차, 영차!'], say: '(?:운동|체조|헛둘|영차|스쿼트).*', dur: 3.4, fx: '💦', fall: true, tune: [0, 1, 2, 3, 4, 5].map(i => [i % 2 ? 523 : 392, i * 0.52, 0.14]), pose: t => ({ y: sin(t * 6) * 0.22, L: [1.5 + sin(t * 6) * 1, -0.3], R: [1.5 + sin(t * 6) * 1, -0.3], brow: 0.35, mouth: 0.15 + hop(t, 3) * 0.3 }) },
+  커져라: { talk: ['커졌다!', '우오오!'], say: '(?:커져|거대|자이언트|크게).*', dur: 3.2, tune: [[120, 0, 0.8, 420]], wave: 'square', pose: () => ({ grow: 0.4, y: -0.25, L: [1.6, 0], R: [1.6, 0], mouth: 0.8, brow: 0.4 }) },
+  작아져라: { talk: ['나 여기 있어…', '쪼그매졌어!'], say: '(?:작아져|쪼그매|조그매|꼬마로|작게).*', dur: 3.2, tune: [[900, 0, 0.7, 1900]], wave: 'sine', pose: t => ({ grow: -0.45, y: -0.3 + hop(t, 9) * 0.1, mouth: 0.2, lid: -0.25, brow: -0.25 }) },
+  이리와: { talk: ['왔어!', '나 불렀어?'], say: '(?:이리와|이리로|일루와|가까이).*', dur: 2.5, tune: [[440, 0, 0.12], [660, 0.15, 0.2]], pose: t => ({ near: 0.95, y: 0.05 + hop(t, 6) * 0.05, mouth: 0.3, lid: -0.15 }) },
+  저리가: { talk: ['힝…', '알았어, 갈게'], say: '(?:저리가|저리로|비켜|멀리가).*', dur: 2.5, tune: [[440, 0, 0.3, 300], [330, 0.4, 0.4, 220]], pose: () => ({ near: -0.8, x: 0.25, yaw: 0.7, pitch: 0.25, y: -0.2, brow: -0.4, lid: 0.45 }) },
+  // 생각과 대화
+  갸웃: { talk: ['으응?', '글쎄…', '왜일까?'], say: '왜|왜요|왜그래|왜그래요|뭐지|흠|글쎄|글쎄요|(?:몰라|모르겠|궁금).*', dur: 2.2, fx: '❓', once: true, tune: [[400, 0, 0.35, 620]], pose: () => ({ roll: -0.35, yaw: 0.2, R: [-0.35, 2.1], lid: 0.1, brow: -0.2 }) },
+  쉿: { talk: ['쉿! 비밀이야', '조용조용…'], say: '(?:쉿|조용|비밀).*', dur: 2.2, hold: { char: '🤫', size: 0.7, at: () => [1.55, 0.9, 1.4] }, tune: [[0, 0.1, 0.7]], pose: () => ({ R: [-0.62, 2.05], pitch: 0.14, near: 0.35, lid: 0.35, brow: 0.15 }) },
+  심심해: { talk: ['뭐 하고 놀까?', '심심해애…'], say: '(?:심심|지루|따분).*', dur: 2.8, tune: [[330, 0, 1.1, 220]], pose: t => ({ roll: 0.3, pitch: 0.15, y: -0.22, lid: 0.6, mouth: t > 0.8 && t < 1.9 ? 0.55 : 0.05, L: [0.3 + sin(t * 4) * 0.2, 0], R: [0.3 + sin(t * 4) * 0.2, 0] }) },
+  이름: { talk: ['나는 도깨비야!', '이름은 네가 지어 줘!'], say: '(?:이름|누구|너는누).*', dur: 2.4, tune: [[523, 0, 0.12], [659, 0.15, 0.2]], pose: t => ({ L: [-0.5, 1.35], y: 0.06, mouth: 0.1 + hop(t, 8) * 0.4, brow: -0.05 }) },
+  나이: { talk: ['삼백 살이야!', '비밀인데… 삼백 살!'], say: '(?:몇살|나이).*', dur: 2.6, tune: [[440, 0, 0.15], [554, 0.2, 0.15], [659, 0.4, 0.25]], pose: t => ({ R: [2.2, -1.1], roll: 0.1, mouth: 0.1 + hop(t, 8) * 0.4 }) },
+  뭐해: { talk: ['너랑 놀고 있지!', '네 말 듣고 있어!'], say: '(?:뭐해|뭐하).*', dur: 2.3, tune: [[494, 0, 0.12], [587, 0.15, 0.2]], pose: t => ({ yaw: sin(t * 3) * 0.25, L: [1.1, 0.4], R: [1.1, 0.4], mouth: 0.1 + hop(t, 8) * 0.4 }) },
 };
+const pick = list => list[Math.random() * list.length | 0];
 let act = null, queue = [];
 function perform(name) { queue.push(name); if (queue.length > 4) queue.shift(); }
 function reactionNow(dt) {
   if (!act && queue.length) {
     const name = queue.shift(), d = REACTIONS[name];
-    act = { name, d, t: 0, next: d.at ?? 0.1 };
+    const extra = d.start?.() ?? {};
+    act = { name, d, t: 0, next: d.at ?? 0.1, talk: extra.talk ?? (d.talk && pick(d.talk)) };
+    if (d.hold) { // 반응하는 동안만 나오는 그림 (쓰다듬는 손, 먹을 것)
+      act.held = new THREE.Sprite(new THREE.SpriteMaterial({ map: picture(extra.char ?? d.hold.char), transparent: true, depthWrite: false, rotation: d.hold.turn ?? 0 }));
+      scene.add(act.held);
+    }
     play(d.tune, d.wave);
   }
   if (!act) return null;
   act.t += dt;
   const { d, t } = act;
   if (d.fx && t >= act.next) { emit(d.fx, d.fall); act.next = d.once ? Infinity : t + 0.28; }
-  if (t >= d.dur) { act = null; return null; }
+  $('bubble').textContent = t < d.dur && t >= (d.talkAt ?? (d.start ? 0.7 : 0.1)) ? act.talk ?? '' : '';
+  if (t >= d.dur) {
+    act.held?.removeFromParent();
+    act.held?.material.dispose();
+    act = null;
+    return null;
+  }
+  if (act.held) {
+    const [x, y, z] = d.hold.at(t), k = head.scale.x;
+    act.held.position.set(head.position.x + x * k, head.position.y + y * k, head.position.z + z * k);
+    act.held.scale.setScalar(d.hold.size * k);
+  }
   const p = d.pose(t, t / d.dur), w = Math.min(1, t / 0.18, (d.dur - t) / 0.25);   // 부드럽게 들어가고 나옴
   return { ...p, w };
 }
@@ -413,12 +467,12 @@ function step(dt, now) {
     cur[k] += vel[k] * dt;
   }
   const q = { ...cur };
-  for (const k of ['x', 'y', 'roll', 'yaw', 'pitch']) q[k] += (re?.[k] ?? 0) * w;
+  for (const k of ['x', 'y', 'near', 'roll', 'yaw', 'pitch']) q[k] += (re?.[k] ?? 0) * w;
   q.yaw += re?.spin ?? 0;
   q.mouth = Math.max(q.mouth, (re?.mouth ?? 0) * w);
   const lidNow = (re?.lid ?? 0) * w, browNow = (re?.brow ?? 0) * w, tongueNow = (re?.tongue ?? 0) * w;
   const t = now / 1000, breathe = Math.sin(t * 1.8) * 0.04;
-  const scale = 1.08 + q.near * 0.42;
+  const scale = (1.08 + q.near * 0.42) * (1 + (re?.grow ?? 0) * w);
   head.position.set(q.x * (viewW / 2 - 1.7), 0.35 + q.y * 2.15 + breathe, q.near * 1.2);
   head.rotation.set(q.pitch, q.yaw, q.roll);
   head.scale.setScalar(scale);
@@ -432,7 +486,7 @@ function step(dt, now) {
   blink = Math.max(0, blink - dt * 6);
   const closed = Math.max(asleep, Math.sin(blink * Math.PI), lidNow) + Math.min(0, lidNow);
   for (const e of eyes) {
-    e.lid.rotation.x = -0.5 + closed * 1.95 - mouth * 0.25;
+    e.lid.rotation.x = -0.5 + Math.max(closed, e.s > 0 ? (re?.wink ?? 0) * w : closed) * 1.95 - mouth * 0.25;
     e.ball.rotation.set(clamp(-vel.y * 0.12, -0.35, 0.35), clamp((q.yaw - (re?.spin ?? 0)) * 0.3 + vel.x * 0.15, -0.5, 0.5), 0);
     e.brow.position.y = 0.35 + mouth * 0.06 - closed * 0.03;
     e.brow.rotation.z = Math.PI / 2 + e.s * (browNow - 0.18);
@@ -467,6 +521,18 @@ function step(dt, now) {
     e.a = clamp(e.a, -1.2, 1.1);
     e.g.rotation.z = e.s * e.a;
   }
+}
+
+// 말풍선을 도깨비 입 옆에 붙임. 오른쪽이 좁으면 왼쪽으로
+const spotAt = new THREE.Vector3();
+function placeBubble() {
+  const b = $('bubble');
+  if (!b.textContent) return;
+  const k = head.scale.x, H = $('stage').clientHeight;
+  const at = side => (spotAt.set(head.position.x + side * 1.35 * k, head.position.y + 1.15 * k, head.position.z).project(camera).x + 1) / 2 * innerWidth;
+  const right = at(1), x = right + b.offsetWidth < innerWidth - 8 ? right : at(-1) - b.offsetWidth;
+  const y = (1 - spotAt.y) / 2 * H - b.offsetHeight / 2;
+  b.style.transform = `translate(${clamp(x, 8, innerWidth - b.offsetWidth - 8)}px, ${clamp(y, 56, H - b.offsetHeight - 8)}px)`;
 }
 
 function bendBody() {
@@ -593,7 +659,9 @@ const matchers = [
 ];
 function parseWords(text) {
   // 띄어 쓴 표현은 한 어절로 붙여서 비교
-  const joined = text.replace(/(안|잘) (돼|자|가|했)/g, '$1$2').replace(/화(?:가)? (나|났|난)/g, '화$1').replace(/한 바퀴/g, '한바퀴');
+  const joined = text.replace(/(안|잘) (돼|자|가|했)/g, '$1$2').replace(/화(?:가)? (나|났|난)/g, '화$1').replace(/한 바퀴/g, '한바퀴')
+    .replace(/배(?:가)? (고프|고파|고픈)/g, '배$1').replace(/가위 ?바위 ?보/g, '가위바위보').replace(/하이 파이브/g, '하이파이브').replace(/할 수 있/g, '할수있')
+    .replace(/몇 살/g, '몇살').replace(/뭐 (해|하)/g, '뭐$1').replace(/왜 그래/g, '왜그래').replace(/(이리|저리|멀리|일루) (와|가)/g, '$1$2').replace(/머리 만/g, '머리만').replace(/호 해/g, '호해');
   const out = joined.split(/[\s.,!?~]+/).flatMap(word => matchers.filter(([, re]) => re.test(word)).map(([name]) => name));
   return [...new Set(out)];
 }
@@ -666,7 +734,7 @@ const label = (id, on, title, sub) => {
   $(id).querySelector('span').textContent = sub;
 };
 const VOICE_OFF = [false, '말 걸기', '마이크를 허용하면 “안녕!”에 손을 흔들어요'];
-const HINT = '“안녕!”, “바다로 가자”, “강아지 나와라”, “다 치워”처럼 말해 보세요.';
+const HINT = '“아가”, “쓰담쓰담”, “가위바위보”, “바다로 가자”, “강아지 나와라”처럼 말해 보세요.';
 
 function stopVoice(message = '') {
   const old = ear;
@@ -926,6 +994,7 @@ renderer.setAnimationLoop(() => {
   stepScene(Math.min((now - drawn) / 1000, 0.1));
   drawn = now;
   bendBody();
+  placeBubble();
   renderer.render(scene, camera);
 });
 label('voice', ...VOICE_OFF);
@@ -959,6 +1028,9 @@ if (new URLSearchParams(location.search).has('test')) {
     '앱 안 브라우저 알아보기': ['Android KAKAOTALK 11.0', 'iPhone Instagram 300', 'iPhone Line/14.0'].every(u => IN_APP.test(u)) && !IN_APP.test('Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile Safari/537.36'),
     '바깥 브라우저 주소': externalUrl('KAKAOTALK', 'https://a.b/c?d=1') === 'kakaotalk://web/openExternal?url=https%3A%2F%2Fa.b%2Fc%3Fd%3D1' && externalUrl('Android Instagram', 'https://a.b/c').startsWith('intent://a.b/c#Intent;') && externalUrl('iPhone Instagram', 'https://a.b/c') === null,
     '인사와 몸짓': parseWords('안녕하세요 반가워').join() === '인사' && parseWords('안 돼').join() === '도리도리' && parseWords('화가 나').join() === '버럭',
+    '새 반응': [['쓰담쓰담 해 줄게', '쓰담쓰담'], ['머리 만져 줄게', '쓰담쓰담'], ['배가 고파', '배고파'], ['가위 바위 보', '가위바위보'], ['하이 파이브', '하이파이브'], ['너 몇 살이야', '나이'], ['이름이 뭐야', '이름'], ['지금 뭐 해', '뭐해'], ['이리 와', '이리와'], ['우리 할 수 있어', '화이팅']].every(([t, n]) => parseWords(t).join() === n),
+    '아가 부르기': parseWords('아가').join() === '아가' && parseWords('아가야 안녕').join() === '아가,인사',
+    '새 반응과 헷갈리지 않음': parseWords('아가씨 아가미 아프리카 배추 왜냐하면 추석 간장 숨쉬기 작품').length === 0,
     '장면': parseWords('우리 바다로 가자').join() === '바다' && parseWords('눈이 온다').join() === '눈',
     '그림 소품': parseWords('강아지랑 떡볶이 주세요').join() === '강아지,떡볶이',
     '버튼 이름을 그대로 말해도 됨': matchers.every(([n]) => n === '해' || parseWords(n).includes(n)),   // '해'만 예외: '해 줘'와 구분
