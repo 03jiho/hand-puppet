@@ -1,0 +1,869 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>손짓 인형극</title>
+<link rel="icon" href="data:,">
+<link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+<style>
+  :root { --cream: #fbeed3; --ink: #2b1420; --mustard: #f0b43c; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #3a0d18; color: var(--cream);
+    font: 17px/1.55 "Jua", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; word-break: keep-all; }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #intro { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    width: min(500px, calc(100% - 32px)); background: var(--cream); color: var(--ink);
+    padding: 18px 24px 20px; border-radius: 16px; text-align: center; box-shadow: 0 10px 34px #0008; }
+  h1 { margin: 0; font-size: 32px; font-weight: 400; line-height: 1.2; }
+  p { margin: 6px 0 14px; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 9px 18px; margin: 3px; cursor: pointer;
+    background: var(--mustard); color: var(--ink); }
+  button.quiet { background: #0000; box-shadow: inset 0 0 0 2px #2b142055; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible { outline: 3px solid #1d7f86; outline-offset: 2px; }
+  small { display: block; margin-top: 8px; font-size: 14px; opacity: .8; }
+  #cam { position: fixed; right: 16px; top: 16px; width: 190px; border-radius: 12px; overflow: hidden;
+    background: #000; box-shadow: 0 4px 16px #0007; }
+  #cam video, #cam canvas { display: block; width: 100%; transform: scaleX(-1); }
+  #cam canvas { position: absolute; left: 0; top: 0; }
+  #cam button { width: 100%; margin: 0; border-radius: 0; padding: 6px; font-size: 15px; }
+  #status { position: fixed; left: 16px; top: 16px; max-width: min(320px, calc(100% - 238px)); margin: 0;
+    padding: 7px 14px; border-radius: 10px; background: #2b1420dd; }
+  #status:empty { display: none; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 16px 12px; background: #2b1420e6; text-align: center; }
+  #heard { margin: 0 0 6px; min-height: 1.55em; }
+  #tools, #words { display: flex; gap: 6px; overflow-x: auto; justify-content: safe center; padding: 3px; scrollbar-width: thin; scrollbar-color: #fbeed355 #0000; }
+  #bar button { flex: none; margin: 0; padding: 6px 13px; background: var(--cream); }
+  #bar #voice { background: var(--mustard); }
+  #bar #voice[aria-pressed=true] { background: #ff8a7a; }
+  #tools button:not(#voice) { background: #0000; color: var(--cream); box-shadow: inset 0 0 0 2px #fbeed355; }
+  #tools button.tab[aria-pressed=true]:not(#voice) { background: var(--cream); color: var(--ink); }
+  #bar small { margin-top: 5px; font-size: 13px; }
+  @media (max-width: 560px) { #cam { width: 120px; } #status { max-width: calc(100% - 168px); font-size: 15px; } }
+</style>
+</head>
+<body>
+<canvas id="stage" role="img" aria-label="손을 따라 움직이는 도깨비 인형"></canvas>
+<p id="status" role="status"></p>
+<div id="cam" hidden>
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="overlay"></canvas>
+  <button id="stop">카메라 끄기</button>
+</div>
+<div id="bar" hidden>
+  <p id="heard" role="status"></p>
+  <div id="tools">
+    <button id="voice" aria-pressed="false">말로 부르기</button>
+    <button class="tab" aria-pressed="true">몸짓</button>
+    <button class="tab" aria-pressed="false">장면</button>
+    <button class="tab" aria-pressed="false">소품</button>
+    <button id="sound">소리 끄기</button>
+  </div>
+  <div id="words"></div>
+  <small>말로 부르기를 켜면 말소리가 브라우저의 음성 인식 서비스로 보내집니다(크롬은 구글).</small>
+</div>
+<section id="intro">
+  <h1>손짓 인형극</h1>
+  <p>손을 들면 도깨비가 따라옵니다.<br>엄지와 손가락을 벌리면 입이 열려요.</p>
+  <button id="start" disabled>카메라 켜기</button>
+  <button id="mouse" class="quiet" disabled>마우스로 해 보기</button>
+  <small>카메라 영상은 이 브라우저 안에서만 쓰고 어디에도 보내지 않습니다.</small>
+</section>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const say = text => { if ($('status').textContent !== text) $('status').textContent = text; };
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// ---------- 손 → 인형 자세 ----------
+// 손 크기나 카메라 거리에 따라 입이 덜 열리거나 덜 닫히면 이 두 값을 조절
+const MOUTH_CLOSED = 0.4, MOUTH_OPEN = 1.15;
+
+// lm: 화면 좌표(0~1) 21점, world: 미터 좌표 21점, aspect: 영상 가로/세로
+function poseFromHand(lm, world, aspect) {
+  const p = i => ({ x: (0.5 - lm[i].x) * aspect, y: 0.5 - lm[i].y });   // 거울처럼 좌우 반전
+  const mean = ids => ids.map(p).reduce((a, b) => ({ x: a.x + b.x / ids.length, y: a.y + b.y / ids.length }), { x: 0, y: 0 });
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
+  const wrist = p(0), knuckle = p(9), palm = mean([0, 5, 9, 17]), tips = mean([8, 12]);
+  const size = Math.max(dist(wrist, knuckle), dist(p(5), p(17)) * 1.2, 0.02);
+  const w8 = world[8], w12 = world[12];
+  const tip = { x: (w8.x + w12.x) / 2, y: (w8.y + w12.y) / 2, z: (w8.z + w12.z) / 2 };
+  const gap = dist(world[4], tip) / Math.max(dist(world[0], world[9]), 0.001);
+  return {
+    x: clamp(palm.x / (aspect / 2) * 1.35, -1, 1),
+    y: clamp(palm.y * 2 * 1.35, -1, 1),
+    near: clamp((size - 0.12) / 0.3, 0, 1),
+    roll: clamp(Math.atan2(-(knuckle.x - wrist.x), knuckle.y - wrist.y) * 0.8, -0.8, 0.8),
+    yaw: clamp((tips.x - knuckle.x) / size * 0.8, -0.9, 0.9),
+    pitch: clamp((0.4 - (tips.y - knuckle.y) / size) * 0.4, -0.25, 0.5),
+    mouth: clamp((gap - MOUTH_CLOSED) / (MOUTH_OPEN - MOUTH_CLOSED), 0, 1),
+  };
+}
+
+let THREE;
+try {
+  THREE = await import('https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js');
+} catch (e) {
+  say('3D 라이브러리를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.');
+  throw e;
+}
+
+// ---------- 무대 ----------
+const renderer = new THREE.WebGLRenderer({ canvas: $('stage'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#2a0811');
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 60);
+const hemi = new THREE.HemisphereLight('#ffe9cf', '#5a1f3a', 1.3);
+scene.add(hemi);
+const spot = new THREE.SpotLight('#fff0d2', 420, 40, 0.5, 0.7, 2);
+spot.position.set(-4, 7, 12);
+spot.castShadow = true;
+spot.shadow.mapSize.set(1024, 1024);
+spot.shadow.bias = -0.0006;
+spot.shadow.normalBias = 0.03;
+spot.shadow.radius = 5;
+scene.add(spot, spot.target);
+const rim = new THREE.DirectionalLight('#7fd6ff', 1.1);
+rim.position.set(6, 5, -2);
+scene.add(rim);
+
+// 펠트 느낌의 잔털 무늬
+const fuzz = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 9000; i++) {
+    const v = 70 + Math.random() * 130 | 0, x = Math.random() * 256, y = Math.random() * 256, a = Math.random() * 6.28;
+    g.strokeStyle = `rgba(${v},${v},${v},.55)`;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 6, y + Math.sin(a) * 6); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(3, 3);
+  return t;
+})();
+const felt = (color, extra) => new THREE.MeshPhysicalMaterial({ color, roughness: 1, bumpMap: fuzz, bumpScale: 2.2,
+  sheen: 1, sheenRoughness: 0.55, sheenColor: new THREE.Color(color).lerp(new THREE.Color('#fff'), 0.35), ...extra });
+const plain = color => new THREE.MeshLambertMaterial({ color });   // 넓은 배경은 가벼운 재질로
+const mesh = (geo, mat, parent, x = 0, y = 0, z = 0) => {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+};
+
+const curtain = plain('#a3203a');
+{ // 커튼과 앞 무대
+  const g = new THREE.PlaneGeometry(44, 22, 400, 1), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * 4.2) * 0.28 + Math.sin(p.getX(i) * 1.7) * 0.18);
+  g.computeVertexNormals();
+  mesh(g, curtain, scene, 0, 0, -3.2);
+  mesh(new THREE.BoxGeometry(44, 3, 1), plain('#5b2f1d'), scene, 0, -5.35, 2.2);
+  mesh(new THREE.BoxGeometry(44, 0.16, 1.2), plain('#f0b43c'), scene, 0, -3.8, 2.2);
+}
+
+// ---------- 도깨비 인형 ----------
+const TEAL = '#1f9c97', skin = felt(TEAL), mustard = felt('#f0b43c'), dark = felt('#5c1024', { side: THREE.DoubleSide });
+const cream = felt('#fff3da'), pink = felt('#ff8a7a');
+const shiny = new THREE.MeshStandardMaterial({ color: '#160d14', roughness: 0.15 });
+const head = new THREE.Group();
+head.rotation.order = 'ZYX';
+scene.add(head);
+const HINGE = -0.65, front = -HINGE;
+const half = top => { // 위턱과 아래턱: 납작한 면이 입안
+  const jaw = new THREE.Group();
+  jaw.position.z = HINGE;
+  head.add(jaw);
+  const shell = mesh(new THREE.SphereGeometry(1, 56, 28, 0, Math.PI * 2, top ? 0 : Math.PI / 2, Math.PI / 2), skin, jaw, 0, 0, front);
+  shell.scale.set(1.18, top ? 1.05 : 0.6, 1);
+  const lining = mesh(new THREE.CircleGeometry(0.985, 48), dark, jaw, 0, top ? 0.004 : -0.004, front);
+  lining.rotation.x = -Math.PI / 2;
+  lining.scale.x = 1.18;
+  return jaw;
+};
+const upper = half(true), lower = half(false);
+const tongue = mesh(new THREE.SphereGeometry(0.42, 24, 16), pink, lower, 0, 0, front + 0.25);
+tongue.scale.set(1, 0.16, 1.25);
+for (const s of [-1, 1]) {
+  mesh(new THREE.ConeGeometry(0.1, 0.24, 16), cream, upper, s * 0.42, -0.11, front + 0.78).rotation.x = Math.PI;
+  const cheek = mesh(new THREE.SphereGeometry(0.2, 20, 14), pink, upper, s * 0.86, 0.2, front + 0.62);
+  cheek.scale.set(1, 0.8, 0.45);
+  cheek.rotation.y = s * 0.9;
+}
+mesh(new THREE.SphereGeometry(0.19, 24, 18), mustard, upper, 0, 0.36, front + 0.97).scale.set(1.25, 0.95, 1);
+// 뿔: 줄무늬 천을 쌓은 모양
+for (let i = 0; i < 5; i++) {
+  const r = 0.3 - i * 0.055;
+  mesh(new THREE.CylinderGeometry(Math.max(r - 0.05, 0.02), r, 0.17, 24), i % 2 ? cream : mustard, upper, 0, 1.06 + i * 0.16, front - 0.1);
+}
+const eyes = [-1, 1].map(s => {
+  const socket = new THREE.Group();
+  socket.position.set(s * 0.4, 0.78, front + 0.58);
+  upper.add(socket);
+  mesh(new THREE.SphereGeometry(0.31, 32, 24), new THREE.MeshStandardMaterial({ color: '#fffaf0', roughness: 0.35 }), socket);
+  const ball = new THREE.Group();
+  socket.add(ball);
+  mesh(new THREE.SphereGeometry(0.15, 24, 18), shiny, ball, 0, 0, 0.23).scale.z = 0.65;
+  const lid = mesh(new THREE.SphereGeometry(0.33, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), skin, socket);
+  const brow = mesh(new THREE.CapsuleGeometry(0.055, 0.34, 6, 12), dark, socket, 0, 0.35, 0.14);
+  brow.rotation.z = Math.PI / 2 - s * 0.18;
+  return { ball, lid, brow, s };
+});
+const ears = [-1, 1].map(s => {
+  const ear = new THREE.Group();
+  ear.position.set(s * 1.08, 0.38, front - 0.1);
+  upper.add(ear);
+  mesh(new THREE.SphereGeometry(0.3, 24, 18), skin, ear, s * 0.36, 0, 0).scale.set(1.5, 0.75, 0.35);
+  mesh(new THREE.SphereGeometry(0.2, 20, 14), pink, ear, s * 0.38, 0, 0.07).scale.set(1.5, 0.7, 0.3);
+  return { g: ear, s, a: 0, v: 0 };
+});
+
+// 몸통: 매 프레임 곡선을 따라 휘는 소매
+const bodyGeo = new THREE.CylinderGeometry(1, 1, 1, 40, 28, true);
+const bodyRest = bodyGeo.attributes.position.array.slice();
+const body = mesh(bodyGeo, felt(TEAL, { side: THREE.DoubleSide }), scene);
+body.frustumCulled = false;
+const scarf = mesh(new THREE.TorusGeometry(0.66, 0.2, 18, 44), mustard, scene);
+const arms = [-1, 1].map(s => {
+  const arm = new THREE.Group();
+  scene.add(arm);
+  mesh(new THREE.CapsuleGeometry(0.19, 0.95, 8, 18), skin, arm, 0, -0.55, 0);
+  mesh(new THREE.SphereGeometry(0.29, 24, 18), mustard, arm, 0, -1.2, 0).scale.set(1, 1.1, 0.75);
+  mesh(new THREE.SphereGeometry(0.12, 16, 12), mustard, arm, -s * 0.25, -1.08, 0.05);
+  return { g: arm, s, a: 0, v: 0, fwd: 0 };
+});
+const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), P = new THREE.Vector3(), T = new THREE.Vector3();
+const curveAt = t => {
+  const u = 1 - t;
+  P.set(0, 0, 0).addScaledVector(A, u * u).addScaledVector(B, 2 * u * t).addScaledVector(C, t * t);
+  T.set(0, 0, 0).addScaledVector(A, -2 * u).addScaledVector(B, 2 * (u - t)).addScaledVector(C, 2 * t).normalize();
+};
+const radiusAt = t => 0.62 + 0.55 * Math.sin(Math.PI * Math.min(1, (1 - t) * 1.25 + 0.05)) * (1 - t * 0.3);
+
+// ---------- 소리 ----------
+let audio, muted = false;
+const wakeAudio = () => { audio ??= new AudioContext(); audio.resume(); };
+// 음 하나: [높이, 시작(초), 길이(초), 끝 높이]. 높이 0은 잡음(박수, 바람)
+function play(notes, type = 'triangle') {
+  if (!audio || muted) return;
+  for (const [f, at, len, to = f] of notes) {
+    const t = audio.currentTime + at, gain = audio.createGain();
+    let src;
+    if (f) {
+      src = audio.createOscillator();
+      src.type = type;
+      src.frequency.setValueAtTime(f, t);
+      src.frequency.exponentialRampToValueAtTime(to, t + len);
+    } else {
+      const buf = audio.createBuffer(1, Math.ceil(audio.sampleRate * len), audio.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      src = audio.createBufferSource();
+      src.buffer = buf;
+    }
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(f ? 0.13 : 0.09, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    src.connect(gain).connect(audio.destination);
+    src.start(t);
+    src.stop(t + len);
+  }
+}
+
+// ---------- 몸짓 ----------
+// pose(t초, u진행률): x y roll yaw pitch는 손 자세에 더함. L R은 팔 [벌린 각도, 앞으로 든 각도(위로 든 팔은 -가 앞)]
+// lid 1=감음 -=크게 뜸, brow +=화남 -=슬픔, fx: 떠오르는 그림, tune: 효과음
+const sin = Math.sin, hop = (t, w) => Math.abs(sin(t * w));
+const REACTIONS = {
+  인사: { say: '(?:안녕|하이|헬로|반가|반갑|잘가|바이바이|굿바이).*', dur: 2.3, tune: [[520, 0, 0.13], [780, 0.14, 0.2]], pose: t => ({ R: [2.3 + sin(t * 13) * 0.35, -1.1], roll: -0.12, y: 0.06, mouth: 0.15 + hop(t, 7) * 0.4 }) },
+  꾸벅: { say: '(?:고마|고맙|감사|미안|죄송).*', dur: 1.9, tune: [[440, 0, 0.25, 330], [440, 0.8, 0.25, 560]], pose: (t, u) => ({ pitch: sin(u * Math.PI) * 0.75, y: -sin(u * Math.PI) * 0.28, lid: 0.9, L: [0.15, 0.3], R: [0.15, 0.3] }) },
+  만세: { say: '(?:만세|야호|신나|신난|신났|최고|우와|와우|점프|뛰어).*|좋아|좋아요|좋다', dur: 2.4, fx: '✨', tune: [[523, 0, 0.12], [659, 0.12, 0.12], [784, 0.24, 0.12], [1047, 0.36, 0.3]], pose: t => ({ L: [2.45 + sin(t * 14) * 0.2, -1], R: [2.45 - sin(t * 14) * 0.2, -1], y: hop(t, 7) * 0.32, mouth: 0.85, brow: -0.1 }) },
+  춤: { say: '(?:춤|댄스|노래|흔들|둠칫|신나게).*', dur: 5, fx: '🎵', tune: [392, 523, 659, 523, 440, 587, 698, 587, 392, 523, 659, 784].map((f, i) => [f, i * 0.4, 0.3]), pose: t => ({ x: sin(t * 3.93) * 0.18, roll: sin(t * 7.85) * 0.32, y: hop(t, 7.85) * 0.14, yaw: sin(t * 3.93) * 0.35, L: [1.4 + sin(t * 7.85) * 0.9, 0.2], R: [1.4 - sin(t * 7.85) * 0.9, 0.2], mouth: hop(t, 7.85) * 0.5, lid: 0.35 }) },
+  사랑: { say: '(?:사랑|좋아해|좋아하|뽀뽀|안아).*', dur: 2.6, fx: '❤️', tune: [[659, 0, 0.18], [784, 0.18, 0.18], [988, 0.36, 0.4]], pose: t => ({ L: [-0.55, 1.5], R: [-0.55, 1.5], roll: sin(t * 4) * 0.22, lid: 0.72, mouth: 0.12 }) },
+  깜짝: { say: '(?:깜짝|놀라|놀랐|놀랄|무서|무섭|으악|꺄|귀신|엄마야).*', dur: 1.9, fx: '❗', once: true, tune: [[300, 0, 0.25, 1300]], pose: t => ({ y: 0.3, x: sin(t * 48) * 0.018, L: [2.1 + sin(t * 40) * 0.12, 0], R: [2.1 - sin(t * 40) * 0.12, 0], mouth: 1, lid: -0.5, brow: -0.25 }) },
+  엉엉: { say: '(?:슬퍼|슬프|슬픈|흑흑|엉엉|울어|울고|울었|속상).*', dur: 3, fx: '💧', fall: true, tune: [[520, 0, 0.5, 350], [480, 0.7, 0.5, 320], [440, 1.4, 0.8, 260]], pose: t => ({ pitch: 0.22, y: -0.18 + sin(t * 10) * 0.025, L: [-0.3, 2.1], R: [-0.3, 2.1], brow: -0.4, lid: 0.8, mouth: 0.2 + hop(t, 4) * 0.35 }) },
+  버럭: { say: '(?:화나|화난|화났|짜증|열받|버럭|이놈).*', dur: 2.2, fx: '💢', wave: 'sawtooth', tune: [[150, 0, 0.3, 110], [160, 0.35, 0.5, 90]], pose: t => ({ x: sin(t * 34) * 0.014, pitch: 0.12, L: [0.75 + sin(t * 20) * 0.25, 0.4], R: [0.75 - sin(t * 20) * 0.25, 0.4], brow: 0.65, lid: 0.3, mouth: 0.2 + hop(t, 9) * 0.4 }) },
+  하하: { say: '(?:하하|호호|히히|헤헤|크크|푸하|웃겨|웃기|웃어|웃음|재밌|재미있).*', dur: 2.3, tune: [0, 1, 2, 3, 4].map(i => [700 - i * 45, i * 0.17, 0.12, 560 - i * 45]), pose: t => ({ y: hop(t, 11) * 0.1, pitch: -0.16 + sin(t * 22) * 0.06, lid: 0.8, mouth: 0.55 + hop(t, 11) * 0.4, L: [0.4, 1], R: [0.4, 1] }) },
+  끄덕: { say: '네|넵|네네|응|응응|그래|그럼|맞아|맞아요|오케이|알았어|좋지', dur: 1.3, tune: [[600, 0, 0.1], [600, 0.35, 0.1]], pose: t => ({ pitch: 0.1 + sin(t * 13) * 0.32, lid: 0.15 }) },
+  도리도리: { say: '아니|아니야|아니요|아뇨|안돼|안돼요|싫어|싫어요|싫다|노노', dur: 1.5, tune: [[330, 0, 0.16], [262, 0.2, 0.28]], pose: t => ({ yaw: sin(t * 13) * 0.6, lid: 0.6, brow: 0.25 }) },
+  부끄: { say: '(?:부끄|창피|귀여|귀엽|예쁘|예뻐|예쁜|이쁘|이뻐|멋지|멋져|멋있).*', dur: 2.6, fx: '💕', tune: [[880, 0, 0.15, 990], [990, 0.2, 0.3, 880]], pose: t => ({ L: [-0.4, 2.2], R: [-0.4, 2.2], roll: 0.25 + sin(t * 6) * 0.08, pitch: 0.2, yaw: -0.2, lid: 0.7 }) },
+  쿨쿨: { say: '(?:졸려|졸리|잘자|자장|피곤|굿나잇|하암).*', dur: 4.2, fx: '💤', tune: [[180, 0, 0.9, 120], [330, 1.1, 0.7, 440], [180, 2.2, 0.9, 120]], pose: t => ({ pitch: 0.4 + sin(t * 2.8) * 0.08, y: -0.22 + sin(t * 2.8) * 0.04, roll: 0.22, lid: 1, mouth: 0.08 + hop(t, 1.4) * 0.15 }) },
+  빙글: { say: '(?:빙글|뱅글|한바퀴).*|돌아|돌아라|돌아봐', dur: 1.8, tune: [[400, 0, 0.8, 1200], [1200, 0.85, 0.5, 600]], pose: (t, u) => ({ spin: u * u * (3 - 2 * u) * Math.PI * 4, L: [1.5, 0], R: [1.5, 0], mouth: 0.4, y: 0.1 }) },
+  에취: { say: '(?:에취|에치|재채기|콜록|감기).*', dur: 1.7, fx: '💨', once: true, at: 0.95, tune: [[500, 0, 0.8, 900], [0, 0.95, 0.35]], pose: t => t < 0.95 ? { pitch: -0.4 * t, mouth: 0.35 * t, lid: 0.7, brow: -0.3, y: 0.12 * t } : { pitch: 0.6, y: -0.2, mouth: 1, lid: 1, L: [1.2, 0], R: [1.2, 0] } },
+  짝짝: { say: '(?:박수|짝짝|잘했|축하|브라보).*', dur: 2.2, fx: '🎉', tune: [0, 1, 2, 3, 4, 5, 6].map(i => [0, 0.12 + i * 0.27, 0.07]), pose: t => ({ L: [-0.42 + Math.cos(t * 23.3) * 0.3, 1.45], R: [-0.42 + Math.cos(t * 23.3) * 0.3, 1.45], lid: 0.55, mouth: 0.5, y: hop(t, 11.6) * 0.05 }) },
+  메롱: { say: '(?:메롱|에베베|약오르).*', dur: 1.9, wave: 'square', tune: [[300, 0, 0.18, 260], [300, 0.22, 0.18, 260], [220, 0.44, 0.35, 180]], pose: t => ({ tongue: 1, mouth: 0.36, roll: sin(t * 9) * 0.25, lid: 0.45, L: [1.9 + sin(t * 18) * 0.2, 0.3], R: [1.9 - sin(t * 18) * 0.2, 0.3] }) },
+};
+let act = null, queue = [];
+function perform(name) { queue.push(name); if (queue.length > 4) queue.shift(); }
+function reactionNow(dt) {
+  if (!act && queue.length) {
+    const name = queue.shift(), d = REACTIONS[name];
+    act = { name, d, t: 0, next: d.at ?? 0.1 };
+    play(d.tune, d.wave);
+  }
+  if (!act) return null;
+  act.t += dt;
+  const { d, t } = act;
+  if (d.fx && t >= act.next) { emit(d.fx, d.fall); act.next = d.once ? Infinity : t + 0.28; }
+  if (t >= d.dur) { act = null; return null; }
+  const p = d.pose(t, t / d.dur), w = Math.min(1, t / 0.18, (d.dur - t) / 0.25);   // 부드럽게 들어가고 나옴
+  return { ...p, w };
+}
+
+// 떠오르는 작은 그림들
+const pictures = {};
+function picture(char) {
+  if (pictures[char]) return pictures[char];
+  const c = document.createElement('canvas');
+  c.width = c.height = 192;
+  const g = c.getContext('2d');
+  g.font = '140px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = '#2b1420';
+  g.fillText(char, 96, 104);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return pictures[char] = t;
+}
+const floats = [];
+function emit(char, fall) {
+  const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: picture(char), transparent: true, depthWrite: false }));
+  const side = Math.random() < 0.5 ? -1 : 1;
+  m.position.copy(head.position);
+  m.position.x += side * (fall ? 0.55 : 0.9 + Math.random() * 0.7);
+  m.position.y += fall ? 0.7 : 0.7 + Math.random() * 0.8;
+  m.position.z += 1.9;
+  m.scale.setScalar(fall ? 0.4 : 0.6);
+  scene.add(m);
+  floats.push({ m, life: 1.5, vx: side * (fall ? 0.7 : 0.35), vy: fall ? 0.8 : 1.3, g: fall ? 6 : 0 });
+}
+function stepFloats(dt) {
+  for (let i = floats.length - 1; i >= 0; i--) {
+    const f = floats[i];
+    f.life -= dt;
+    f.vy -= f.g * dt;
+    f.m.position.x += f.vx * dt;
+    f.m.position.y += f.vy * dt;
+    f.m.material.opacity = clamp(f.life * 2, 0, 1);
+    if (f.life <= 0) { f.m.removeFromParent(); f.m.material.dispose(); floats.splice(i, 1); }
+  }
+}
+
+// ---------- 움직임 ----------
+const REST = { x: 0, y: -0.45, near: 0.35, roll: 0.12, yaw: 0, pitch: 0.42, mouth: 0 };
+const cur = { ...REST }, vel = Object.fromEntries(Object.keys(REST).map(k => [k, 0]));
+let target = REST, asleep = 1, nextBlink = 2, blink = 0, mode = 'idle', lastHand = -1e9;
+let viewW = 8;
+
+function resize() {
+  const w = innerWidth, h = innerHeight, tan = Math.tan(camera.fov * Math.PI / 360);
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.position.z = Math.max(14, 6.4 / (2 * tan * camera.aspect));   // 좁은 화면에서는 뒤로 물러남
+  viewW = Math.min(2 * tan * camera.position.z * camera.aspect, 17);
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+const swing = (o, goal, dt, k = 70, c = 7) => { o.v += ((goal - o.a) * k - o.v * c) * dt; o.a += o.v * dt; };
+
+function step(dt, now) {
+  const awake = mode === 'mouse' || (mode === 'camera' && now - lastHand < 700);
+  const re = reactionNow(dt), w = re?.w ?? 0;
+  const goal = awake ? target : re ? { ...REST, y: -0.15, pitch: 0, roll: 0 } : REST;   // 손이 없어도 부르면 깨어남
+  asleep += ((awake || re ? 0 : 1) - asleep) * Math.min(1, dt * (awake || re ? 12 : 3));
+  for (const k in cur) { // 약간 출렁이는 스프링
+    const s = !awake ? 25 : k === 'mouth' ? 420 : 190;
+    vel[k] += ((goal[k] - cur[k]) * s - vel[k] * 2 * Math.sqrt(s) * 0.82) * dt;
+    cur[k] += vel[k] * dt;
+  }
+  const q = { ...cur };
+  for (const k of ['x', 'y', 'roll', 'yaw', 'pitch']) q[k] += (re?.[k] ?? 0) * w;
+  q.yaw += re?.spin ?? 0;
+  q.mouth = Math.max(q.mouth, (re?.mouth ?? 0) * w);
+  const lidNow = (re?.lid ?? 0) * w, browNow = (re?.brow ?? 0) * w, tongueNow = (re?.tongue ?? 0) * w;
+  const t = now / 1000, breathe = Math.sin(t * 1.8) * 0.04;
+  const scale = 1.08 + q.near * 0.42;
+  head.position.set(q.x * (viewW / 2 - 1.7), 0.35 + q.y * 2.15 + breathe, q.near * 1.2);
+  head.rotation.set(q.pitch, q.yaw, q.roll);
+  head.scale.setScalar(scale);
+  const mouth = clamp(q.mouth, 0, 1.08);
+  upper.rotation.x = -mouth * 0.42;
+  lower.rotation.x = mouth * 0.62;
+  tongue.position.set(0, tongueNow * 0.05, front + 0.25 + tongueNow * 0.62);
+  tongue.rotation.x = tongueNow * 0.2;
+
+  if (t > nextBlink) { blink = 1; nextBlink = t + 1.8 + Math.random() * 3.5; }
+  blink = Math.max(0, blink - dt * 6);
+  const closed = Math.max(asleep, Math.sin(blink * Math.PI), lidNow) + Math.min(0, lidNow);
+  for (const e of eyes) {
+    e.lid.rotation.x = -0.5 + closed * 1.95 - mouth * 0.25;
+    e.ball.rotation.set(clamp(-vel.y * 0.12, -0.35, 0.35), clamp((q.yaw - (re?.spin ?? 0)) * 0.3 + vel.x * 0.15, -0.5, 0.5), 0);
+    e.brow.position.y = 0.35 + mouth * 0.06 - closed * 0.03;
+    e.brow.rotation.z = Math.PI / 2 + e.s * (browNow - 0.18);
+  }
+
+  // 몸통 곡선: 바닥 → 목
+  const sx = Math.sin(q.roll), cx = Math.cos(q.roll);
+  const neck = (0.45 + mouth * 0.55) * scale;   // 턱이 내려오는 만큼 목도 내려가야 입안으로 뚫고 나오지 않음
+  C.set(head.position.x + sx * neck, head.position.y - cx * neck, head.position.z - 0.45 * scale);
+  A.set(head.position.x * 0.72, -5.6, 0);
+  B.set(C.x + sx * 1.7, C.y - cx * 1.9, C.z * 0.6);
+
+  curveAt(0.86);
+  scarf.position.copy(P);
+  scarf.rotation.set(Math.PI / 2, -Math.atan2(T.x, T.y), 0);
+  scarf.scale.setScalar(scale);
+
+  curveAt(0.66);
+  for (const a of arms) {
+    const pose = a.s > 0 ? re?.R : re?.L;
+    a.fwd += ((pose ? pose[1] : 0) - a.fwd) * Math.min(1, dt * 14);
+    if (pose) swing(a, pose[0], dt, 420, 26);
+    else swing(a, 0.42 + mouth * 0.95 - vel.y * 0.35 + a.s * vel.x * -0.35 + Math.sin(t * 2 + a.s) * 0.04, dt);
+    a.a = clamp(a.a, pose || a.fwd > 0.3 ? -0.8 : 0.12, 3);
+    const r = radiusAt(0.66) * scale * 0.86;
+    a.g.position.set(P.x + T.y * r * a.s, P.y - T.x * r * a.s, P.z + 0.15);
+    a.g.rotation.set(-0.25 - a.fwd, 0, a.s * a.a - Math.atan2(T.x, T.y));
+    a.g.scale.setScalar(scale);
+  }
+  for (const e of ears) {
+    swing(e, -0.25 - asleep * 0.5 + mouth * 0.3 - vel.y * 0.3, dt, 120, 8);
+    e.a = clamp(e.a, -1.2, 1.1);
+    e.g.rotation.z = e.s * e.a;
+  }
+}
+
+function bendBody() {
+  const pos = bodyGeo.attributes.position, scale = head.scale.x;
+  for (let i = 0; i < pos.count; i++) {
+    const k = bodyRest[i * 3 + 1] + 0.5, r = radiusAt(k) * scale;
+    curveAt(k);
+    const c = bodyRest[i * 3] * r, d = bodyRest[i * 3 + 2] * r;
+    pos.setXYZ(i, P.x + T.y * c, P.y - T.x * c, P.z + d * 0.85);
+  }
+  pos.needsUpdate = true;
+  bodyGeo.computeVertexNormals();
+}
+
+// ---------- 소품 ----------
+const red = felt('#e2433f'), green = felt('#5aa845'), brown = felt('#7a4a2b'), blue = felt('#4f86d9'), grey = felt('#8d8794');
+const ball3 = (r, mat, g, x, y, z, sx = 1, sy = 1, sz = 1) => { const m = mesh(new THREE.SphereGeometry(r, 28, 20), mat, g, x, y, z); m.scale.set(sx, sy, sz); return m; };
+const cone = (r, h, mat, g, x, y, z, sides = 28) => mesh(new THREE.ConeGeometry(r, h, sides), mat, g, x, y, z);
+const box = (w, h, d, mat, g, x = 0, y = 0, z = 0) => mesh(new THREE.BoxGeometry(w, h, d), mat, g, x, y, z);
+const puffy = (shape, mat, g) => mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.12, bevelThickness: 0.14, bevelSize: 0.12, bevelSegments: 6, curveSegments: 24 }), mat, g, 0, 0, -0.06);
+const dots = (g, x, y, z, r = 0.07) => { for (const s of [-1, 1]) ball3(r, shiny, g, s * x, y, z); };
+
+// say: 알아들을 말, make: 모양. wear가 있으면 머리에 씌움
+const PROPS = {
+  사과: { say: '사과', make: g => { ball3(0.62, red, g, 0, 0, 0, 1.08, 0.95, 1); mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.35, 10), brown, g, 0, 0.68, 0); ball3(0.2, green, g, 0.2, 0.7, 0, 1.2, 0.35, 0.6).rotation.z = 0.5; } },
+  꽃: { say: '꽃|꽃송이', make: g => { for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2; ball3(0.27, pink, g, Math.cos(a) * 0.44, 0.2 + Math.sin(a) * 0.44, 0, 1, 1, 0.5); } ball3(0.29, mustard, g, 0, 0.2, 0.1, 1, 1, 0.6); mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.1, 10), green, g, 0, -0.75, -0.05); ball3(0.22, green, g, 0.24, -0.8, 0, 1.3, 0.5, 0.4).rotation.z = 0.5; } },
+  별: { say: '별|별님', make: g => { const p = new THREE.Shape(); for (let i = 0; i < 10; i++) { const a = Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? 0.32 : 0.7; p[i ? 'lineTo' : 'moveTo'](Math.cos(a) * q, Math.sin(a) * q); } puffy(p, mustard, g); dots(g, 0.14, 0.04, 0.22); } },
+  달: { say: '달|달님', make: g => { const p = new THREE.Shape(); p.absarc(0, 0, 0.7, 0.9, Math.PI * 2 - 0.9, false); p.absarc(0.42, 0, 0.549, -1.63, 1.63, true); puffy(p, cream, g); } },
+  해: { say: '해님|햇님|태양|해(?=가|를)', make: g => { ball3(0.5, mustard, g, 0, 0, 0, 1, 1, 0.6); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2; cone(0.13, 0.32, red, g, Math.cos(a) * 0.7, Math.sin(a) * 0.7, 0, 16).rotation.z = a - Math.PI / 2; } dots(g, 0.16, 0.08, 0.28); } },
+  나무: { say: '나무', make: g => { mesh(new THREE.CylinderGeometry(0.13, 0.16, 0.5, 16), brown, g, 0, -0.85, 0); [[0.72, -0.35], [0.58, 0.08], [0.42, 0.48]].forEach(([q, y]) => cone(q, 0.7, green, g, 0, y, 0)); } },
+  집: { say: '집', make: g => { box(1.05, 0.8, 0.7, cream, g, 0, -0.35, 0); const roof = cone(0.92, 0.65, red, g, 0, 0.37, 0, 4); roof.rotation.y = Math.PI / 4; roof.scale.z = 0.8; box(0.26, 0.45, 0.06, brown, g, -0.2, -0.52, 0.36); box(0.26, 0.26, 0.06, blue, g, 0.25, -0.28, 0.36); } },
+  하트: { say: '하트', make: g => { const p = new THREE.Shape(); p.moveTo(0, -0.6); p.bezierCurveTo(-1.05, 0.1, -0.6, 0.8, 0, 0.32); p.bezierCurveTo(0.6, 0.8, 1.05, 0.1, 0, -0.6); puffy(p, red, g); } },
+  공: { say: '공', make: g => { ball3(0.6, blue, g, 0, 0, 0); for (const a of [0, 1]) mesh(new THREE.TorusGeometry(0.585, 0.06, 12, 48), cream, g).rotation.set(a * Math.PI / 2, 0.5, 0); } },
+  고양이: { say: '고양이|야옹이', make: g => { ball3(0.62, grey, g, 0, 0, 0, 1.12, 0.92, 0.85); for (const s of [-1, 1]) { cone(0.22, 0.42, grey, g, s * 0.4, 0.58, 0, 20).rotation.z = -s * 0.3; for (const y of [-0.1, -0.2]) box(0.42, 0.018, 0.018, cream, g, s * 0.48, y, 0.5).rotation.z = s * (y + 0.15) * 2; } ball3(0.2, cream, g, 0, -0.18, 0.44, 1.3, 0.8, 0.6); ball3(0.07, pink, g, 0, -0.08, 0.58); dots(g, 0.24, 0.1, 0.48, 0.085); } },
+  선물: { say: '선물|선물상자', make: g => { box(1, 0.8, 0.8, blue, g, 0, -0.2, 0); box(0.18, 0.83, 0.83, mustard, g, 0, -0.2, 0); box(1.03, 0.16, 0.83, mustard, g, 0, -0.2, 0); for (const s of [-1, 1]) { const b = mesh(new THREE.TorusGeometry(0.17, 0.06, 12, 24), mustard, g, s * 0.19, 0.32, 0); b.scale.y = 0.7; b.rotation.z = s * 0.4; } } },
+  왕관: { say: '왕관', wear: true, make: g => { mesh(new THREE.CylinderGeometry(0.5, 0.45, 0.26, 32, 1, true), felt('#f0b43c', { side: THREE.DoubleSide }), g); for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2, x = Math.sin(a) * 0.49, z = Math.cos(a) * 0.49; cone(0.17, 0.32, mustard, g, x, 0.25, z, 16).scale.z = 0.6; ball3(0.07, i % 2 ? red : blue, g, x, 0.43, z); } } },
+};
+// 펠트 원판에 그림을 붙인 소품: 낱말만 추가하면 늘어남
+const PICTURES = `강아지,멍멍이=🐶 토끼=🐰 곰,곰돌이=🐻 판다=🐼 호랑이=🐯 사자=🦁 여우=🦊 돼지=🐷 원숭이=🐵 개구리=🐸 펭귄=🐧 병아리=🐥 닭=🐔 오리=🦆 부엉이=🦉
+젖소,송아지=🐮 얼룩말=🦓 코끼리=🐘 기린=🦒 악어=🐊 거북이=🐢 뱀=🐍 공룡=🦖 용=🐲 고래=🐳 물고기,생선=🐠 상어=🦈 문어=🐙 조개=🐚 꽃게=🦀 나비=🦋 꿀벌=🐝 무당벌레=🐞 거미=🕷️ 유니콘=🦄 쥐=🐭 고슴도치=🦔 다람쥐=🐿️
+딸기=🍓 수박=🍉 바나나=🍌 포도=🍇 복숭아=🍑 귤,오렌지=🍊 레몬=🍋 당근=🥕 옥수수=🌽 버섯=🍄 케이크=🎂 아이스크림=🍦 사탕=🍬 초콜릿=🍫 쿠키=🍪 도넛=🍩 빵=🍞 햄버거=🍔 피자=🍕 치킨=🍗 라면,국수=🍜 밥=🍚 김밥,초밥=🍣 떡볶이=🍢 우유=🥛 커피=☕ 주스=🧃
+자동차=🚗 버스=🚌 기차=🚂 비행기=✈️ 로켓=🚀 돛단배,보트=⛵ 자전거=🚲 오토바이=🛵 소방차=🚒 경찰차=🚓 헬리콥터=🚁 우주선=🛸
+구름=☁️ 무지개=🌈 번개=⚡ 불=🔥 눈사람=⛄ 우산=☂️ 지구=🌍 토성=🪐 화산=🌋 단풍=🍁 해바라기=🌻 장미=🌹 선인장=🌵 야자수=🌴
+축구공=⚽ 농구공=🏀 야구공=⚾ 풍선=🎈 로봇=🤖 외계인=👽 유령,귀신=👻 해골=💀 마녀=🧙 산타=🎅 왕자=🤴 공주=👸 인어=🧜 요정=🧚 의사=🧑‍⚕️ 성,궁전=🏰 학교=🏫 텐트=⛺
+기타=🎸 피아노=🎹 북=🥁 나팔,트럼펫=🎺 마이크=🎤 책=📖 연필=✏️ 가방=🎒 시계=⏰ 전화,전화기=📞 컴퓨터,노트북=💻 게임기=🎮 카메라=📷 안경=👓 신발=👟 칼=🗡️ 방패=🛡️ 보물,보석=💎 돈=💰 열쇠=🔑 폭탄=💣 트로피=🏆 종=🔔 촛불=🕯️ 크리스마스,트리=🎄`;
+for (const entry of PICTURES.split(/\s+/)) {
+  const [words, char] = entry.split('=');
+  PROPS[words.split(',')[0]] = { say: words.replaceAll(',', '|'), make: g => {
+    mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.14, 48), cream, g).rotation.x = Math.PI / 2;
+    mesh(new THREE.TorusGeometry(0.76, 0.07, 12, 56), mustard, g);
+    const face = mesh(new THREE.PlaneGeometry(1.18, 1.18), new THREE.MeshLambertMaterial({ map: picture(char), transparent: true }), g, 0, 0, 0.09);
+    face.castShadow = false;
+  } };
+}
+
+// 장면: 커튼 색, 하늘빛, 조명 색과 세기, 내리는 것, 함께 나오는 소품
+const DAY = { curtain: '#a3203a', sky: '#ffe9cf', spot: '#fff0d2', power: 420, glow: 1.3 };
+const SCENES = {
+  바다: { say: '(?:바다|바닷가|해변|해수욕장)(?:로|에|에서)?', curtain: '#1c7fb8', sky: '#d9f4ff', spot: '#fff6d8', power: 440, glow: 1.5, props: ['해', '고래', '돛단배', '조개', '야자수'] },
+  밤: { say: '밤에?|밤하늘|저녁', curtain: '#1d2558', sky: '#7f8fd8', spot: '#b9c8ff', power: 210, glow: 0.8, props: ['달', '별', '부엉이'] },
+  우주: { say: '우주(?:로|에|에서)?', curtain: '#1a1036', sky: '#a98bff', spot: '#d7ccff', power: 270, glow: 0.9, fall: 'star', props: ['로켓', '토성', '외계인', '별', '지구'] },
+  숲: { say: '숲(?:으로|에|에서)?|숲속(?:으로|에|에서)?', curtain: '#2f6b3a', sky: '#e6ffd0', spot: '#fff3c4', power: 380, glow: 1.3, fall: 'leaf', props: ['나무', '여우', '버섯', '다람쥐'] },
+  생일: { say: '생일(?:파티)?|파티', curtain: '#c24b86', sky: '#ffe3f1', spot: '#fff0d2', power: 440, glow: 1.5, fall: 'confetti', props: ['왕관', '케이크', '선물', '풍선'], tune: [[392, 0, 0.18], [392, 0.2, 0.1], [440, 0.32, 0.28], [392, 0.64, 0.28], [523, 0.96, 0.28], [494, 1.28, 0.5]] },
+  비: { say: '비|장마|소나기', curtain: '#4c5a70', sky: '#b7c8dd', spot: '#d5e2f5', power: 250, glow: 1, fall: 'rain', props: ['구름', '우산', '개구리'] },
+  눈: { say: '눈|함박눈|겨울', curtain: '#6fa3cc', sky: '#ffffff', spot: '#f2f8ff', power: 380, glow: 1.4, fall: 'snow', props: ['눈사람', '크리스마스', '펭귄'] },
+  낮: { say: '낮|아침|원래대로', ...DAY, props: [] },
+};
+const FALLS = { // 크기, 속도, 흔들림, 색
+  rain: { size: [0.025, 0.5, 0.025], speed: 11, sway: 0, colors: ['#bfe0ff'] },
+  snow: { size: [0.1, 0.1, 0.1], speed: 1.3, sway: 0.6, colors: ['#ffffff'] },
+  leaf: { size: [0.17, 0.02, 0.11], speed: 1.1, sway: 1, colors: ['#8fc93a', '#d9a441', '#5aa845'] },
+  star: { size: [0.05, 0.05, 0.05], speed: 0.35, sway: 0.1, colors: ['#fff7c9', '#cfd8ff'] },
+  confetti: { size: [0.14, 0.02, 0.09], speed: 1.9, sway: 0.8, colors: ['#ff5d73', '#ffd23f', '#3bceac', '#4f86d9', '#ffffff'] },
+};
+let sceneNow = DAY, falling = null;
+const tint = new THREE.Color();
+function dropFalling() { if (!falling) return; falling.m.removeFromParent(); falling.m.geometry.dispose(); falling.m.material.dispose(); falling.m.dispose(); falling = null; }
+function setScene(name) {
+  for (const p of shown) p.leaving = true;
+  sceneNow = SCENES[name] ?? DAY;
+  dropFalling();
+  const f = FALLS[sceneNow.fall];
+  if (f) {
+    const m = new THREE.InstancedMesh(new THREE.BoxGeometry(...f.size), new THREE.MeshLambertMaterial({ emissive: '#ffffff', emissiveIntensity: 0.25 }), 130);
+    const bits = Array.from({ length: 130 }, (_, i) => {
+      m.setColorAt(i, tint.set(f.colors[i % f.colors.length]));
+      return { x: (Math.random() - 0.5) * 18, y: Math.random() * 11 - 5, z: Math.random() * 3.4 - 2, a: Math.random() * 6 };
+    });
+    m.frustumCulled = false;
+    scene.add(m);
+    falling = { m, f, bits };
+  }
+  for (const p of sceneNow.props ?? []) summon(p);
+  play(sceneNow.tune ?? [[330, 0, 0.3, 660], [660, 0.25, 0.4, 990]], 'sine');
+}
+const dummy = new THREE.Object3D();
+function stepScene(dt) {
+  const k = Math.min(1, dt * 3);
+  curtain.color.lerp(tint.set(sceneNow.curtain), k);
+  hemi.color.lerp(tint.set(sceneNow.sky), k);
+  spot.color.lerp(tint.set(sceneNow.spot), k);
+  spot.intensity += (sceneNow.power - spot.intensity) * k;
+  hemi.intensity += (sceneNow.glow - hemi.intensity) * k;
+  if (!falling) return;
+  const { m, f, bits } = falling;
+  bits.forEach((b, i) => {
+    b.a += dt * 2;
+    b.y -= f.speed * dt;
+    if (b.y < -5) b.y += 11;
+    dummy.position.set(b.x + sin(b.a) * f.sway * 0.5, b.y, b.z);
+    dummy.rotation.set(f.sway * b.a, 0, f.sway * b.a * 0.7);
+    dummy.updateMatrix();
+    m.setMatrixAt(i, dummy.matrix);
+  });
+  m.instanceMatrix.needsUpdate = true;
+}
+
+// '별로', '공부', '사과해'처럼 다른 말에 섞인 글자는 무시하려고 어절 단위로 조사까지만 허용
+const JOSA = '(?:이야|이다|이랑|하고|이|가|을|를|은|는|도|야|아|랑|와|과|나와\\S*|줘|주세요)?';
+const matchers = [
+  ...Object.entries(REACTIONS).map(([name, d]) => [name, new RegExp(`^(?:${d.say}|${name})$`)]),
+  ...Object.entries({ ...SCENES, ...PROPS }).map(([name, d]) => [name, new RegExp(`^(?:${d.say})${JOSA}$`)]),
+  ['치워', /^(?:치워|치우|없애|지워|사라져)/],
+];
+function parseWords(text) {
+  // 띄어 쓴 표현은 한 어절로 붙여서 비교
+  const joined = text.replace(/(안|잘) (돼|자|가|했)/g, '$1$2').replace(/화(?:가)? (나|났|난)/g, '화$1').replace(/한 바퀴/g, '한바퀴');
+  const out = joined.split(/[\s.,!?~]+/).flatMap(word => matchers.filter(([, re]) => re.test(word)).map(([name]) => name));
+  return [...new Set(out)];
+}
+// 낱말에 맞는 일을 시킴
+function run(name) {
+  if (REACTIONS[name]) perform(name);
+  else if (SCENES[name]) setScene(name);
+  else if (name === '치워') { for (const p of shown) p.leaving = true; sceneNow = DAY; dropFalling(); }
+  else { summon(name); play([[880, 0, 0.09, 1320]], 'sine'); }
+}
+
+const SLOTS = [[-0.78, 1.5], [0.78, 1.5], [-0.42, 2.9], [0.42, 2.9], [-0.95, 3.1], [0.95, 3.1]];
+const CEILING = 8, stringMat = new THREE.MeshBasicMaterial({ color: '#e8d6b0' });
+const shown = [];
+
+function summon(name) {
+  const def = PROPS[name], staying = shown.filter(p => !p.leaving);
+  if (def.wear && staying.some(p => p.wear)) return;
+  const g = new THREE.Group(), item = new THREE.Group();
+  def.make(item);
+  g.add(item);
+  const prop = { g, name, wear: def.wear, a: 0, v: 0, drop: { a: 1, v: 0 } };
+  if (def.wear) {
+    g.position.set(0, 1.0, front - 0.1);
+    upper.add(g);
+  } else {
+    const hung = staying.filter(p => !p.wear);
+    if (hung.length === SLOTS.length) hung.shift().leaving = true;   // 자리가 차면 가장 오래된 소품이 올라감
+    prop.slot = SLOTS.findIndex((_, i) => !hung.some(p => p.slot === i));
+    prop.len = CEILING - SLOTS[prop.slot][1];
+    item.position.y = -prop.len;
+    item.scale.setScalar(1.15);
+    const cord = mesh(new THREE.CylinderGeometry(0.018, 0.018, prop.len - 0.5, 6), stringMat, g, 0, -(prop.len - 0.5) / 2, 0);
+    cord.castShadow = false;
+    prop.v = (Math.random() < 0.5 ? -1 : 1) * 0.35;
+    scene.add(g);
+  }
+  shown.push(prop);
+}
+
+function stepProps(dt) {
+  for (let i = shown.length - 1; i >= 0; i--) {
+    const p = shown[i];
+    swing(p.drop, p.leaving ? 1.1 : 0, dt, 45, 8);
+    if (p.leaving && p.drop.a > 1) {
+      p.g.removeFromParent();
+      p.g.traverse(o => o.geometry?.dispose());
+      shown.splice(i, 1);
+      continue;
+    }
+    if (p.wear) { p.g.scale.setScalar(Math.max(0.001, 1 - p.drop.a)); continue; }
+    swing(p, 0, dt, 5, 0.7);
+    const x = SLOTS[p.slot][0] * (viewW / 2 - 0.9), y = CEILING + p.drop.a * 9;
+    // 도깨비 머리에 부딪히면 밀려남
+    const dx = x + Math.sin(p.a) * p.len - head.position.x, dy = y - Math.cos(p.a) * p.len - head.position.y;
+    const near = 2.1 - Math.hypot(dx, dy);
+    if (near > 0) p.v += Math.sign(dx || 1) * near * 9 * dt;
+    p.a = clamp(p.a, -0.5, 0.5);
+    p.g.position.set(x, y, -1.5);
+    p.g.rotation.z = p.a;
+  }
+}
+
+// ---------- 말로 부르기 ----------
+let ear = null;
+const heard = text => { $('heard').textContent = text; };
+const HINT = '“안녕!”, “바다로 가자”, “강아지 나와라”, “다 치워”처럼 말해 보세요.';
+
+function stopVoice(message = HINT) {
+  const old = ear;
+  ear = null;
+  old?.abort();
+  $('voice').setAttribute('aria-pressed', 'false');
+  $('voice').textContent = '말로 부르기';
+  heard(message);
+}
+
+function startVoice() {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) return heard('이 브라우저는 음성 인식을 지원하지 않아요. 크롬에서 열거나 버튼으로 불러 주세요.');
+  const rec = ear = new Recognition();
+  rec.lang = 'ko-KR';
+  rec.continuous = rec.interimResults = true;
+  rec.maxAlternatives = 3;
+  let done = {}, timer;   // done[번호]: 그 문장에서 이미 부른 소품
+  const hear = (i, text) => {
+    if (ear !== rec) return;
+    done[i] ??= new Set();
+    for (const name of parseWords(text)) if (!done[i].has(name)) { done[i].add(name); run(name); }
+  };
+  rec.onstart = () => { done = {}; };
+  rec.onresult = e => {
+    if (ear !== rec) return;
+    clearTimeout(timer);
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const text = e.results[i][0].transcript.trim();
+      if (!text) continue;
+      heard(`“${text}”`);
+      if (e.results[i].isFinal) {
+        // 첫 후보에 아는 말이 없으면 다른 후보도 살펴봄 (예: '메론'으로 들린 '메롱')
+        const options = Array.from(e.results[i], o => o.transcript);
+        hear(i, options.find(o => parseWords(o).length) ?? text);
+      } else timer = setTimeout(() => hear(i, text), 280);   // 아직 말하는 중: 잠깐 멈추면 바로 반응
+    }
+  };
+  rec.onerror = e => {
+    if (ear !== rec) return;
+    const message = {
+      'not-allowed': '마이크 권한이 막혀 있어요. 주소창에서 허용하거나 버튼으로 불러 주세요.',
+      'service-not-allowed': '이 브라우저에서는 음성 인식을 쓸 수 없어요. 버튼으로 불러 주세요.',
+      'audio-capture': '마이크를 찾지 못했어요. 버튼으로 불러 주세요.',
+      'network': '음성 인식 서비스에 연결하지 못했어요. 버튼으로 불러 주세요.',
+      'language-not-supported': '이 브라우저는 한국어 음성 인식을 지원하지 않아요.',
+    }[e.error];
+    if (message) stopVoice(message);
+  };
+  rec.onend = () => setTimeout(() => { if (ear === rec) rec.start(); }, 250);   // 조용하면 저절로 끝나므로 다시 시작
+  rec.start();
+  $('voice').setAttribute('aria-pressed', 'true');
+  $('voice').textContent = '듣는 중 (끄기)';
+  heard('듣고 있어요. ' + HINT);
+}
+$('voice').onclick = () => ear ? stopVoice() : startVoice();
+const SHELVES = { 몸짓: Object.keys(REACTIONS), 장면: Object.keys(SCENES), 소품: Object.keys(PROPS) };
+const tabs = [...document.querySelectorAll('.tab')];
+function openShelf(title) {
+  for (const t of tabs) t.setAttribute('aria-pressed', t.textContent === title);
+  $('words').replaceChildren(...[...SHELVES[title], '치워'].map(name => {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.onclick = () => run(name);
+    return b;
+  }));
+  $('words').scrollLeft = 0;
+}
+for (const t of tabs) t.onclick = () => openShelf(t.textContent);
+openShelf('몸짓');
+$('sound').onclick = () => { muted = !muted; $('sound').textContent = muted ? '소리 켜기' : '소리 끄기'; };
+function openStage() { $('intro').hidden = true; $('bar').hidden = false; heard(HINT); }
+
+// ---------- 입력 ----------
+const video = $('video'), overlay = $('overlay'), ink = overlay.getContext('2d');
+let landmarker, stream, lastFrame = -1;
+
+async function loadTracker() {
+  if (landmarker) return;
+  const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
+  const { FilesetResolver, HandLandmarker } = await import(base + '/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(base + '/wasm');
+  const make = delegate => HandLandmarker.createFromOptions(files, {
+    baseOptions: { delegate, modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task' },
+    runningMode: 'VIDEO', numHands: 1,
+  });
+  landmarker = await make('GPU').catch(() => make('CPU'));
+}
+
+function useHand(result, aspect, now) {
+  const lm = result.landmarks[0];
+  if (!lm) return false;
+  target = poseFromHand(lm, result.worldLandmarks[0], aspect);
+  lastHand = now;
+  return true;
+}
+
+function track(now) {
+  if (mode !== 'camera' || video.readyState < 2 || video.currentTime === lastFrame) return;
+  lastFrame = video.currentTime;
+  const result = landmarker.detectForVideo(video, now);
+  const found = useHand(result, video.videoWidth / video.videoHeight, now);
+  if (overlay.width !== video.videoWidth) { overlay.width = video.videoWidth; overlay.height = video.videoHeight; }
+  ink.clearRect(0, 0, overlay.width, overlay.height);
+  if (found) {
+    ink.fillStyle = '#f0b43c';
+    for (const q of result.landmarks[0]) {
+      ink.beginPath(); ink.arc(q.x * overlay.width, q.y * overlay.height, overlay.width / 75, 0, 7); ink.fill();
+    }
+  }
+  if (now - lastHand < 700) say('');
+  else say('도깨비가 졸고 있어요. 카메라에 손을 보여 주세요.');
+}
+
+function stopCamera() {
+  stream?.getTracks().forEach(t => t.stop());
+  stream = video.srcObject = null;
+  $('cam').hidden = true;
+}
+
+function toIntro(message) {
+  stopCamera();
+  stopVoice();
+  run('치워');
+  queue = [];
+  act = null;
+  $('bar').hidden = true;
+  mode = 'idle';
+  say(message);
+  $('intro').hidden = false;
+  $('start').disabled = false;
+  $('start').textContent = '카메라 켜기';
+}
+
+$('start').onclick = async () => {
+  wakeAudio();
+  $('start').disabled = true;
+  $('start').textContent = '준비하는 중…';
+  mode = 'loading';
+  say('');
+  try {
+    if (!navigator.mediaDevices) throw new DOMException('', 'InsecureError');
+    const s = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' } });
+    if (mode !== 'loading') { s.getTracks().forEach(t => t.stop()); return; }   // 기다리는 동안 마우스 모드를 골랐을 때
+    stream = video.srcObject = s;
+    s.getVideoTracks()[0].onended = () => toIntro('카메라 연결이 끊겼어요.');
+    await video.play();
+    await loadTracker();
+    if (mode !== 'loading') return;
+    mode = 'camera';
+    openStage();
+    $('cam').hidden = false;
+  } catch (e) {
+    console.error(e);
+    if (mode !== 'loading') return;
+    toIntro({
+      NotAllowedError: '카메라 권한이 막혀 있어요. 주소창의 카메라 아이콘에서 허용해 주세요.',
+      NotFoundError: '카메라를 찾지 못했어요. 마우스로도 움직일 수 있어요.',
+      NotReadableError: '다른 프로그램이 카메라를 쓰고 있어요. 닫고 다시 눌러 주세요.',
+      InsecureError: '이 주소에서는 카메라를 쓸 수 없어요. localhost나 https로 열어 주세요.',
+    }[e.name] || '손 인식을 준비하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+  }
+};
+$('stop').onclick = () => toIntro('');
+$('mouse').onclick = () => {
+  wakeAudio();
+  toIntro('움직이면 따라오고, 누르고 있으면 입이 열려요. Esc를 누르면 처음으로 돌아갑니다.');
+  mode = 'mouse';
+  target = { ...REST, y: 0, pitch: 0, roll: 0 };
+  openStage();
+};
+addEventListener('pointermove', e => {
+  if (mode !== 'mouse') return;
+  const x = e.clientX / innerWidth * 2 - 1, y = 1 - e.clientY / innerHeight * 2;
+  target = { ...target, x, y, near: 0.35, roll: -x * 0.35, yaw: x * 0.5, pitch: -y * 0.2 };
+});
+$('stage').addEventListener('pointerdown', () => { if (mode === 'mouse') target = { ...target, mouth: 1 }; });
+for (const type of ['pointerup', 'pointercancel'])
+  addEventListener(type, () => { if (mode === 'mouse') target = { ...target, mouth: 0 }; });
+addEventListener('keydown', e => { if (e.key === 'Escape' && mode !== 'idle') toIntro(''); });
+
+let prev = performance.now(), drawn = prev;
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  try { track(now); } catch (e) { console.error(e); toIntro('손 인식이 멈췄어요. 카메라를 다시 켜 주세요.'); }
+  let dt = Math.min((now - prev) / 1000, 0.1);
+  prev = now;
+  for (; dt > 0; dt -= 1 / 120) { const h = Math.min(dt, 1 / 120); step(h, now); stepProps(h); stepFloats(h); }   // 느린 화면에서도 스프링이 튀지 않게 잘게 나눔
+  stepScene(Math.min((now - drawn) / 1000, 0.1));
+  drawn = now;
+  bendBody();
+  renderer.render(scene, camera);
+});
+$('start').disabled = $('mouse').disabled = false;
+
+// ---------- 자가 점검: 주소 끝에 ?test ----------
+if (new URLSearchParams(location.search).has('test')) {
+  const hand = (dx, tilt, gap) => { // 손목 아래, 손가락 위인 가짜 손
+    const pts = Array.from({ length: 21 }, () => ({ x: 0, y: -0.09 }));
+    pts[0] = { x: 0, y: 0 };
+    pts[5] = { x: 0.03, y: -0.09 }; pts[17] = { x: -0.03, y: -0.09 };
+    pts[8] = pts[12] = { x: 0, y: -0.15 };
+    pts[4] = { x: 0, y: -0.15 + gap };
+    const c = Math.cos(tilt), s = Math.sin(tilt);
+    const world = pts.map(q => ({ x: q.x * c - q.y * s, y: q.x * s + q.y * c, z: 0 }));
+    return poseFromHand(world.map(q => ({ x: 0.5 + dx + q.x * 2 / (4 / 3), y: 0.6 + q.y * 2 })), world, 4 / 3);
+  };
+  const checks = {
+    '영상 왼쪽 손은 무대 오른쪽(거울)': hand(-0.2, 0, 0).x > 0.2,
+    '붙인 손가락은 입 닫힘': hand(0, 0, 0.01).mouth === 0,
+    '벌린 손가락은 입 열림': hand(0, 0, 0.13).mouth === 1,
+    '세운 손은 기울지 않음': Math.abs(hand(0, 0, 0).roll) < 0.01,
+    '기울임도 거울 방향': hand(0, 0.5, 0).roll > 0.2 && hand(0, -0.5, 0).roll < -0.2,
+    '조사가 붙어도 알아들음': parseWords('사과랑 별이 나와라! 고양이도').join() === '사과,별,고양이',
+    '붙여 말해도 알아들음': parseWords('왕관나와라').join() === '왕관',
+    '비슷한 글자는 무시': parseWords('별로 공부 사과해 집중 달려 해 줘 해야 돼 아니면 네가 말을 배가').length === 0,
+    '해와 치워': parseWords('해가 떴다 이제 다 치워 줘').join() === '해,치워',
+  };
+  Object.assign(checks, {
+    '인사와 몸짓': parseWords('안녕하세요 반가워').join() === '인사' && parseWords('안 돼').join() === '도리도리' && parseWords('화가 나').join() === '버럭',
+    '장면': parseWords('우리 바다로 가자').join() === '바다' && parseWords('눈이 온다').join() === '눈',
+    '그림 소품': parseWords('강아지랑 떡볶이 주세요').join() === '강아지,떡볶이',
+    '버튼 이름을 그대로 말해도 됨': matchers.every(([n]) => n === '해' || parseWords(n).includes(n)),   // '해'만 예외: '해 줘'와 구분
+    '장면 소품이 모두 있음': Object.values(SCENES).every(d => d.props.every(p => PROPS[p])),
+  });
+  const failed = Object.keys(checks).filter(k => checks[k] !== true);
+  say(failed.length ? '점검 실패: ' + failed.join(', ') : `점검 ${Object.keys(checks).length}개 통과`);
+  window.puppet = { shown, run, parseWords, matchers, checks, get act() { return act?.name; }, loadTracker, useHand, cur, get landmarker() { return landmarker; }, get target() { return target; }, setMode: m => { mode = m; } };
+}
+</script>
+</body>
+</html>
