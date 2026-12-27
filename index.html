@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>손짓 인형극</title>
+<meta name="description" content="손을 흔들고 말을 걸면 도깨비 인형이 따라 해요. 설치 없이 바로 놀 수 있어요.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="손짓 인형극">
+<meta property="og:description" content="손을 흔들고 말을 걸면 도깨비 인형이 따라 해요. 설치 없이 바로 놀 수 있어요.">
+<meta property="og:url" content="https://03jiho.github.io/hand-puppet/">
+<meta property="og:image" content="https://03jiho.github.io/hand-puppet/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:,">
 <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
 <style>
@@ -12,65 +21,80 @@
   [hidden] { display: none !important; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #3a0d18; color: var(--cream);
     font: 17px/1.55 "Jua", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; word-break: keep-all; }
-  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  #intro { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
-    width: min(500px, calc(100% - 32px)); background: var(--cream); color: var(--ink);
-    padding: 18px 24px 20px; border-radius: 16px; text-align: center; box-shadow: 0 10px 34px #0008; }
-  h1 { margin: 0; font-size: 32px; font-weight: 400; line-height: 1.2; }
-  p { margin: 6px 0 14px; }
+  #stage { position: fixed; left: 0; top: 0; width: 100%; display: block; touch-action: none; }
+  #stage:focus-visible { outline: 3px solid var(--mustard); outline-offset: -3px; }
+  header { position: fixed; left: 16px; top: 12px; max-width: min(340px, calc(100% - 32px)); pointer-events: none; }
+  h1 { margin: 0; font-size: 26px; font-weight: 400; line-height: 1.3; text-shadow: 0 2px 6px #000a; }
   button { font: inherit; border: 0; border-radius: 10px; padding: 9px 18px; margin: 3px; cursor: pointer;
     background: var(--mustard); color: var(--ink); }
-  button.quiet { background: #0000; box-shadow: inset 0 0 0 2px #2b142055; }
   button:disabled { opacity: .5; cursor: default; }
   button:focus-visible { outline: 3px solid #1d7f86; outline-offset: 2px; }
-  small { display: block; margin-top: 8px; font-size: 14px; opacity: .8; }
   #cam { position: fixed; right: 16px; top: 16px; width: 190px; border-radius: 12px; overflow: hidden;
     background: #000; box-shadow: 0 4px 16px #0007; }
   #cam video, #cam canvas { display: block; width: 100%; transform: scaleX(-1); }
   #cam canvas { position: absolute; left: 0; top: 0; }
   #cam button { width: 100%; margin: 0; border-radius: 0; padding: 6px; font-size: 15px; }
-  #status { position: fixed; left: 16px; top: 16px; max-width: min(320px, calc(100% - 238px)); margin: 0;
-    padding: 7px 14px; border-radius: 10px; background: #2b1420dd; }
-  #status:empty { display: none; }
+  #status { margin: 4px 0 0; padding: 7px 14px; border-radius: 10px; background: #2b1420dd; width: fit-content; }
+  #status:empty, #heard:empty { display: none; }
   #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 16px 12px; background: #2b1420e6; text-align: center; }
-  #heard { margin: 0 0 6px; min-height: 1.55em; }
+  #heard { margin: 0 0 6px; }
+  #invites { display: flex; gap: 8px; justify-content: center; margin-bottom: 6px; }
+  #bar .invite { flex: 1 1 0; max-width: 330px; padding: 8px 12px; background: var(--mustard); line-height: 1.3; }
+  #bar .invite[aria-pressed=true] { background: #ff8a7a; }
+  .invite b { display: block; font-weight: 400; font-size: 19px; }
+  .invite span { font-size: 14px; }
+  dialog { width: min(440px, calc(100% - 32px)); border: 0; border-radius: 16px; padding: 22px 24px; background: var(--cream); color: var(--ink); }
+  dialog::backdrop { background: #1a0610a8; }
+  dialog h2 { margin: 0 0 10px; font-size: 24px; font-weight: 400; line-height: 1.3; }
+  dialog ul { margin: 0 0 12px; padding-left: 20px; }
+  dialog p { margin: 0 0 12px; font-size: 15px; }
+  dialog .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  dialog .plain { background: #0000; box-shadow: inset 0 0 0 2px #2b142055; }
+  #inapp { padding: 10px 12px; border-radius: 10px; background: #f0b43c55; }
   #tools, #words { display: flex; gap: 6px; overflow-x: auto; justify-content: safe center; padding: 3px; scrollbar-width: thin; scrollbar-color: #fbeed355 #0000; }
   #bar button { flex: none; margin: 0; padding: 6px 13px; background: var(--cream); }
-  #bar #voice { background: var(--mustard); }
-  #bar #voice[aria-pressed=true] { background: #ff8a7a; }
-  #tools button:not(#voice) { background: #0000; color: var(--cream); box-shadow: inset 0 0 0 2px #fbeed355; }
-  #tools button.tab[aria-pressed=true]:not(#voice) { background: var(--cream); color: var(--ink); }
-  #bar small { margin-top: 5px; font-size: 13px; }
-  @media (max-width: 560px) { #cam { width: 120px; } #status { max-width: calc(100% - 168px); font-size: 15px; } }
+  #tools button { background: #0000; color: var(--cream); box-shadow: inset 0 0 0 2px #fbeed355; }
+  #tools button.tab[aria-pressed=true] { background: var(--cream); color: var(--ink); }
+  @media (max-width: 560px) { #cam { width: 110px; } header { max-width: calc(100% - 152px); } #status { font-size: 15px; } #bar { padding: 8px 10px; } }
 </style>
 </head>
 <body>
-<canvas id="stage" role="img" aria-label="손을 따라 움직이는 도깨비 인형"></canvas>
-<p id="status" role="status"></p>
+<canvas id="stage" tabindex="0" role="img" aria-label="도깨비 인형. 방향키로 움직이고 스페이스로 입을 엽니다."></canvas>
+<header>
+  <h1>손짓 인형극</h1>
+  <p id="status" role="status"></p>
+</header>
 <div id="cam" hidden>
   <video id="video" autoplay playsinline muted></video>
   <canvas id="overlay"></canvas>
   <button id="stop">카메라 끄기</button>
 </div>
-<div id="bar" hidden>
+<div id="bar">
   <p id="heard" role="status"></p>
+  <div id="invites">
+    <button id="start" class="invite" aria-pressed="false" disabled><b></b><span></span></button>
+    <button id="voice" class="invite" aria-pressed="false" disabled><b></b><span></span></button>
+  </div>
   <div id="tools">
-    <button id="voice" aria-pressed="false">말로 부르기</button>
     <button class="tab" aria-pressed="true">몸짓</button>
     <button class="tab" aria-pressed="false">장면</button>
     <button class="tab" aria-pressed="false">소품</button>
     <button id="sound">소리 끄기</button>
   </div>
   <div id="words"></div>
-  <small>말로 부르기를 켜면 말소리가 브라우저의 음성 인식 서비스로 보내집니다(크롬은 구글).</small>
 </div>
-<section id="intro">
-  <h1>손짓 인형극</h1>
-  <p>손을 들면 도깨비가 따라옵니다.<br>엄지와 손가락을 벌리면 입이 열려요.</p>
-  <button id="start" disabled>카메라 켜기</button>
-  <button id="mouse" class="quiet" disabled>마우스로 해 보기</button>
-  <small>카메라 영상은 이 브라우저 안에서만 쓰고 어디에도 보내지 않습니다.</small>
-</section>
+<dialog id="ask" aria-labelledby="ask-title">
+  <h2 id="ask-title"></h2>
+  <ul id="ask-list"></ul>
+  <p id="ask-privacy"></p>
+  <p id="inapp" hidden>지금은 다른 앱 안에서 열려 있어서 권한이 막힐 수 있어요. 크롬이나 사파리로 열면 잘 됩니다. 버튼이 안 먹으면 화면의 ⋮ 메뉴나 공유 버튼에서 ‘다른 브라우저로 열기’를 눌러 주세요.</p>
+  <div class="row">
+    <button id="ask-out" hidden>브라우저로 열기</button>
+    <button id="ask-copy" class="plain" hidden>링크 복사</button>
+    <button id="ask-go"></button>
+    <button id="ask-no" class="plain">나중에</button>
+  </div>
+</dialog>
 
 <script type="module">
 const $ = id => document.getElementById(id);
@@ -360,18 +384,20 @@ function stepFloats(dt) {
 // ---------- 움직임 ----------
 const REST = { x: 0, y: -0.45, near: 0.35, roll: 0.12, yaw: 0, pitch: 0.42, mouth: 0 };
 const cur = { ...REST }, vel = Object.fromEntries(Object.keys(REST).map(k => [k, 0]));
-let target = REST, asleep = 1, nextBlink = 2, blink = 0, mode = 'idle', lastHand = -1e9;
+let target = { ...REST, y: 0, pitch: 0, roll: 0 }, asleep = 1, nextBlink = 2, blink = 0, mode = 'mouse', lastHand = -1e9;
 let viewW = 8;
 
 function resize() {
-  const w = innerWidth, h = innerHeight, tan = Math.tan(camera.fov * Math.PI / 360);
+  const w = innerWidth, h = Math.max(200, innerHeight - $('bar').offsetHeight), tan = Math.tan(camera.fov * Math.PI / 360);
   renderer.setSize(w, h, false);
+  $('stage').style.height = h + 'px';
   camera.aspect = w / h;
   camera.position.z = Math.max(14, 6.4 / (2 * tan * camera.aspect));   // 좁은 화면에서는 뒤로 물러남
   viewW = Math.min(2 * tan * camera.position.z * camera.aspect, 17);
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
+new ResizeObserver(resize).observe($('bar'));
 resize();
 
 const swing = (o, goal, dt, k = 70, c = 7) => { o.v += ((goal - o.a) * k - o.v * c) * dt; o.a += o.v * dt; };
@@ -522,7 +548,7 @@ function setScene(name) {
   for (const p of shown) p.leaving = true;
   sceneNow = SCENES[name] ?? DAY;
   dropFalling();
-  const f = FALLS[sceneNow.fall];
+  const f = !calm && FALLS[sceneNow.fall];
   if (f) {
     const m = new THREE.InstancedMesh(new THREE.BoxGeometry(...f.size), new THREE.MeshLambertMaterial({ emissive: '#ffffff', emissiveIntensity: 0.25 }), 130);
     const bits = Array.from({ length: 130 }, (_, i) => {
@@ -634,14 +660,19 @@ function stepProps(dt) {
 // ---------- 말로 부르기 ----------
 let ear = null;
 const heard = text => { $('heard').textContent = text; };
+const label = (id, on, title, sub) => {
+  $(id).setAttribute('aria-pressed', on);
+  $(id).querySelector('b').textContent = title;
+  $(id).querySelector('span').textContent = sub;
+};
+const VOICE_OFF = [false, '말 걸기', '마이크를 허용하면 “안녕!”에 손을 흔들어요'];
 const HINT = '“안녕!”, “바다로 가자”, “강아지 나와라”, “다 치워”처럼 말해 보세요.';
 
-function stopVoice(message = HINT) {
+function stopVoice(message = '') {
   const old = ear;
   ear = null;
   old?.abort();
-  $('voice').setAttribute('aria-pressed', 'false');
-  $('voice').textContent = '말로 부르기';
+  label('voice', ...VOICE_OFF);
   heard(message);
 }
 
@@ -686,11 +717,10 @@ function startVoice() {
   };
   rec.onend = () => setTimeout(() => { if (ear === rec) rec.start(); }, 250);   // 조용하면 저절로 끝나므로 다시 시작
   rec.start();
-  $('voice').setAttribute('aria-pressed', 'true');
-  $('voice').textContent = '듣는 중 (끄기)';
-  heard('듣고 있어요. ' + HINT);
+  label('voice', true, '듣고 있어요', '브라우저 음성 인식 사용 중 · 누르면 꺼져요');
+  heard(HINT);
 }
-$('voice').onclick = () => ear ? stopVoice() : startVoice();
+$('voice').onclick = () => ear ? stopVoice() : invite('voice', startVoice);
 const SHELVES = { 몸짓: Object.keys(REACTIONS), 장면: Object.keys(SCENES), 소품: Object.keys(PROPS) };
 const tabs = [...document.querySelectorAll('.tab')];
 function openShelf(title) {
@@ -706,11 +736,53 @@ function openShelf(title) {
 for (const t of tabs) t.onclick = () => openShelf(t.textContent);
 openShelf('몸짓');
 $('sound').onclick = () => { muted = !muted; $('sound').textContent = muted ? '소리 켜기' : '소리 끄기'; };
-function openStage() { $('intro').hidden = true; $('bar').hidden = false; heard(HINT); }
+
+// ---------- 권한을 묻기 전에 무엇을 할 수 있는지 알려 주기 ----------
+const INVITES = {
+  camera: {
+    permission: 'camera', title: '내 손으로 도깨비를 움직여 보세요', go: '카메라 켜기',
+    list: ['손을 옮기면 도깨비가 따라와요', '엄지와 손가락을 벌리면 입이 열려요', '손을 기울이면 고개를 갸웃해요'],
+    privacy: '이어서 뜨는 창에서 ‘허용’을 누르면 시작돼요. 카메라 영상은 이 브라우저 안에서만 쓰고 어디에도 보내지 않습니다.',
+  },
+  voice: {
+    permission: 'microphone', title: '말을 걸면 도깨비가 반응해요', go: '마이크 켜기',
+    list: ['“안녕!” 하면 손을 흔들어요', '“바다로 가자” 하면 무대가 바다로 바뀌어요', '“강아지 나와라” 하면 소품이 내려와요'],
+    privacy: '이어서 뜨는 창에서 ‘허용’을 누르면 시작돼요. 켜 둔 동안 말소리는 브라우저의 음성 인식 서비스로 보내집니다(크롬은 구글).',
+  },
+};
+const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|\bLine\/|NAVER\(inapp|DaumApps|; wv\)/i;
+// 앱 안 브라우저에서 바깥 브라우저를 여는 주소. 공식 지원이 아니라 안 될 수 있어 링크 복사도 함께 보여 줌
+function externalUrl(ua, href) {
+  if (/KAKAOTALK/i.test(ua)) return 'kakaotalk://web/openExternal?url=' + encodeURIComponent(href);
+  if (/\bLine\//i.test(ua)) { const u = new URL(href); u.searchParams.set('openExternalBrowser', '1'); return u.href; }
+  if (/Android/i.test(ua)) return href.replace(/^https?/, 'intent') + '#Intent;scheme=https;package=com.android.chrome;end';
+  return null;
+}
+async function invite(kind, start) {
+  const d = INVITES[kind], inApp = IN_APP.test(navigator.userAgent);
+  const state = await navigator.permissions?.query({ name: d.permission }).then(p => p.state, () => 'prompt');
+  if (state === 'granted' && !inApp) return start();   // 이미 허용했으면 바로 시작
+  $('ask-title').textContent = d.title;
+  $('ask-list').replaceChildren(...d.list.map(t => Object.assign(document.createElement('li'), { textContent: t })));
+  $('ask-privacy').textContent = d.privacy;
+  $('inapp').hidden = $('ask-copy').hidden = !inApp;
+  $('ask-out').hidden = !inApp || !externalUrl(navigator.userAgent, location.href);
+  $('ask-go').textContent = inApp ? '여기서 해 보기' : d.go;
+  $('ask-go').classList.toggle('plain', inApp);
+  $('ask-copy').textContent = '링크 복사';
+  $('ask-go').onclick = () => { $('ask').close(); start(); };
+  $('ask').showModal();
+}
+$('ask-no').onclick = () => $('ask').close();
+$('ask-out').onclick = () => { location.href = externalUrl(navigator.userAgent, location.href); };
+$('ask-copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(location.href); $('ask-copy').textContent = '복사했어요'; }
+  catch { prompt('이 주소를 복사해서 브라우저에 붙여 넣어 주세요.', location.href); }
+};
 
 // ---------- 입력 ----------
 const video = $('video'), overlay = $('overlay'), ink = overlay.getContext('2d');
-let landmarker, stream, lastFrame = -1;
+let landmarker, stream, lastFrame = -1, coachUntil = 0;
 
 async function loadTracker() {
   if (landmarker) return;
@@ -745,8 +817,8 @@ function track(now) {
       ink.beginPath(); ink.arc(q.x * overlay.width, q.y * overlay.height, overlay.width / 75, 0, 7); ink.fill();
     }
   }
-  if (now - lastHand < 700) say('');
-  else say('도깨비가 졸고 있어요. 카메라에 손을 보여 주세요.');
+  if (now - lastHand >= 700) say('카메라에 손을 보여 주세요. 도깨비가 깨어나요.');
+  else say(now < coachUntil ? '됐어요! 엄지와 손가락을 벌렸다 오므려 보세요.' : '');
 }
 
 function stopCamera() {
@@ -755,71 +827,99 @@ function stopCamera() {
   $('cam').hidden = true;
 }
 
-function toIntro(message) {
+const CAMERA_OFF = [false, '손으로 움직이기', '카메라를 허용하면 내 손을 따라 해요'];
+let loading = false;
+function toMouse(message = '') {
   stopCamera();
-  stopVoice();
-  run('치워');
-  queue = [];
-  act = null;
-  $('bar').hidden = true;
-  mode = 'idle';
+  loading = false;
+  mode = 'mouse';
+  target = { ...REST, y: 0, pitch: 0, roll: 0 };
   say(message);
-  $('intro').hidden = false;
   $('start').disabled = false;
-  $('start').textContent = '카메라 켜기';
+  label('start', ...CAMERA_OFF);
 }
 
-$('start').onclick = async () => {
-  wakeAudio();
+async function startCamera() {
+  loading = true;
   $('start').disabled = true;
-  $('start').textContent = '준비하는 중…';
-  mode = 'loading';
+  label('start', false, '준비하는 중…', '권한 창이 뜨면 ‘허용’을 눌러 주세요');
   say('');
   try {
     if (!navigator.mediaDevices) throw new DOMException('', 'InsecureError');
     const s = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' } });
-    if (mode !== 'loading') { s.getTracks().forEach(t => t.stop()); return; }   // 기다리는 동안 마우스 모드를 골랐을 때
+    if (!loading) { s.getTracks().forEach(t => t.stop()); return; }   // 기다리는 동안 Esc로 그만뒀을 때
     stream = video.srcObject = s;
-    s.getVideoTracks()[0].onended = () => toIntro('카메라 연결이 끊겼어요.');
+    s.getVideoTracks()[0].onended = () => toMouse('카메라 연결이 끊겼어요.');
     await video.play();
     await loadTracker();
-    if (mode !== 'loading') return;
+    if (!loading) return;
+    loading = false;
     mode = 'camera';
-    openStage();
+    coachUntil = performance.now() + 9000;
     $('cam').hidden = false;
+    $('start').disabled = false;
+    label('start', true, '손을 보고 있어요', '누르면 카메라가 꺼져요');
   } catch (e) {
     console.error(e);
-    if (mode !== 'loading') return;
-    toIntro({
-      NotAllowedError: '카메라 권한이 막혀 있어요. 주소창의 카메라 아이콘에서 허용해 주세요.',
-      NotFoundError: '카메라를 찾지 못했어요. 마우스로도 움직일 수 있어요.',
+    if (!loading) return;
+    toMouse({
+      NotAllowedError: '카메라 권한이 막혀 있어요. 주소창의 카메라 아이콘에서 허용하면 손으로 움직일 수 있어요.',
+      NotFoundError: '카메라를 찾지 못했어요. 마우스나 터치로는 계속 놀 수 있어요.',
       NotReadableError: '다른 프로그램이 카메라를 쓰고 있어요. 닫고 다시 눌러 주세요.',
       InsecureError: '이 주소에서는 카메라를 쓸 수 없어요. localhost나 https로 열어 주세요.',
     }[e.name] || '손 인식을 준비하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.');
   }
-};
-$('stop').onclick = () => toIntro('');
-$('mouse').onclick = () => {
-  wakeAudio();
-  toIntro('움직이면 따라오고, 누르고 있으면 입이 열려요. Esc를 누르면 처음으로 돌아갑니다.');
-  mode = 'mouse';
-  target = { ...REST, y: 0, pitch: 0, roll: 0 };
-  openStage();
-};
-addEventListener('pointermove', e => {
-  if (mode !== 'mouse') return;
-  const x = e.clientX / innerWidth * 2 - 1, y = 1 - e.clientY / innerHeight * 2;
+}
+$('start').onclick = () => mode === 'camera' ? toMouse() : invite('camera', startCamera);
+$('stop').onclick = () => toMouse();
+
+// 마우스와 터치
+const follow = e => {
+  const x = clamp(e.clientX / innerWidth * 2 - 1, -1, 1), y = clamp(1 - e.clientY / $('stage').clientHeight * 2, -1, 1);
   target = { ...target, x, y, near: 0.35, roll: -x * 0.35, yaw: x * 0.5, pitch: -y * 0.2 };
+};
+addEventListener('pointermove', e => { if (mode === 'mouse' && (e.pointerType === 'mouse' || e.target === $('stage'))) follow(e); });
+$('stage').addEventListener('pointerdown', e => {
+  if (mode !== 'mouse') return;
+  follow(e);
+  target = { ...target, mouth: 1 };
+  say('');
 });
-$('stage').addEventListener('pointerdown', () => { if (mode === 'mouse') target = { ...target, mouth: 1 }; });
 for (const type of ['pointerup', 'pointercancel'])
   addEventListener(type, () => { if (mode === 'mouse') target = { ...target, mouth: 0 }; });
-addEventListener('keydown', e => { if (e.key === 'Escape' && mode !== 'idle') toIntro(''); });
+// 키보드: 버튼에 초점이 있을 때는 건드리지 않음
+const MOVES = { ArrowLeft: ['x', -0.2], ArrowRight: ['x', 0.2], ArrowUp: ['y', 0.2], ArrowDown: ['y', -0.2] };
+const free = e => mode === 'mouse' && (e.target === document.body || e.target === $('stage'));
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && (mode === 'camera' || loading)) toMouse();
+  if (!free(e)) return;
+  const move = MOVES[e.key];
+  if (move) {
+    target = { ...target, [move[0]]: clamp(target[move[0]] + move[1], -1, 1) };
+    target.roll = -target.x * 0.35;
+    target.yaw = target.x * 0.5;
+  } else if (e.key === ' ') target = { ...target, mouth: 1 };
+  else return;
+  e.preventDefault();
+});
+addEventListener('keyup', e => { if (e.key === ' ' && mode === 'mouse') target = { ...target, mouth: 0 }; });
+
+// 처음 열면 도깨비가 먼저 인사하고, 아무도 건드리지 않으면 가끔 재롱을 부림
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TRICKS = ['인사', '메롱', '춤', '부끄'];
+let touched = false, trick = 0, nextTrick = performance.now() + 700;
+for (const type of ['pointerup', 'keydown']) addEventListener(type, () => { touched = true; wakeAudio(); }, true);
+function showOff(now) {
+  if (touched || now < nextTrick || (calm && trick)) return;
+  perform(TRICKS[trick++ % TRICKS.length]);
+  nextTrick = now + 7500;
+}
 
 let prev = performance.now(), drawn = prev;
 renderer.setAnimationLoop(() => {
   const now = performance.now();
-  try { track(now); } catch (e) { console.error(e); toIntro('손 인식이 멈췄어요. 카메라를 다시 켜 주세요.'); }
+  try { track(now); } catch (e) { console.error(e); toMouse('손 인식이 멈췄어요. 카메라를 다시 켜 주세요.'); }
+  showOff(now);
   let dt = Math.min((now - prev) / 1000, 0.1);
   prev = now;
   for (; dt > 0; dt -= 1 / 120) { const h = Math.min(dt, 1 / 120); step(h, now); stepProps(h); stepFloats(h); }   // 느린 화면에서도 스프링이 튀지 않게 잘게 나눔
@@ -828,7 +928,9 @@ renderer.setAnimationLoop(() => {
   bendBody();
   renderer.render(scene, camera);
 });
-$('start').disabled = $('mouse').disabled = false;
+label('voice', ...VOICE_OFF);
+toMouse('화면을 누르거나 끌어 보세요. 도깨비가 따라와요.');
+$('voice').disabled = false;
 
 // ---------- 자가 점검: 주소 끝에 ?test ----------
 if (new URLSearchParams(location.search).has('test')) {
@@ -854,6 +956,8 @@ if (new URLSearchParams(location.search).has('test')) {
     '해와 치워': parseWords('해가 떴다 이제 다 치워 줘').join() === '해,치워',
   };
   Object.assign(checks, {
+    '앱 안 브라우저 알아보기': ['Android KAKAOTALK 11.0', 'iPhone Instagram 300', 'iPhone Line/14.0'].every(u => IN_APP.test(u)) && !IN_APP.test('Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile Safari/537.36'),
+    '바깥 브라우저 주소': externalUrl('KAKAOTALK', 'https://a.b/c?d=1') === 'kakaotalk://web/openExternal?url=https%3A%2F%2Fa.b%2Fc%3Fd%3D1' && externalUrl('Android Instagram', 'https://a.b/c').startsWith('intent://a.b/c#Intent;') && externalUrl('iPhone Instagram', 'https://a.b/c') === null,
     '인사와 몸짓': parseWords('안녕하세요 반가워').join() === '인사' && parseWords('안 돼').join() === '도리도리' && parseWords('화가 나').join() === '버럭',
     '장면': parseWords('우리 바다로 가자').join() === '바다' && parseWords('눈이 온다').join() === '눈',
     '그림 소품': parseWords('강아지랑 떡볶이 주세요').join() === '강아지,떡볶이',
